@@ -1,0 +1,31 @@
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
+
+export default defineConfig({
+  plugins: [
+    react(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'mask-icon.svg'],
+      manifest: {
+        name: 'Pilates Studio',
+        short_name: 'Pilates Studio',
+        description: 'Gestión de turnos y pagos para estudios de Pilates',
+        theme_color: '#ffffff',
+        icons: [
+          {
+            src: 'logo.webp',
+            sizes: '192x192',
+            type: 'image/webp'
+          },
+          {
+            src: 'logo.webp',
+            sizes: '512x512',
+            type: 'image/webp'
+          }
+        ]
+      }
+    })
+  ],
+});

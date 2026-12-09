@@ -1,0 +1,429 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // HELPERS DE AUTENTICACIÓN, TENANT Y RBAC MULTI-ESTUDIO
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function authEmailLower() {
+      return isSignedIn() && request.auth.token.email is string
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    // Dueño de la plataforma SaaS (Custom Claim platformOwner: true o platform_admins/{uid})
+    function isPlatformOwner() {
+      return isSignedIn() && (
+        request.auth.token.get('platformOwner', false) == true ||
+        (
+          exists(/databases/$(database)/documents/platform_admins/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/platform_admins/$(request.auth.uid)).data.get('activo', true) != false
+        )
+      );
+    }
+
+    // Verifica que el estudio exista y esté activo (estudios/{estudioId}.activo == true)
+    function studioIsActive(estudioId) {
+      return exists(/databases/$(database)/documents/estudios/$(estudioId)) &&
+        get(/databases/$(database)/documents/estudios/$(estudioId)).data.get('activo', false) == true;
+    }
+
+    // Si el token incluye Custom Claim estudioId, debe coincidir exactamente con el tenant accedido
+    function matchesTenantClaim(estudioId) {
+      return !('estudioId' in request.auth.token) || request.auth.token.estudioId == estudioId;
+    }
+
+    function studioUserExists(estudioId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/estudios/$(estudioId)/usuarios/$(request.auth.uid));
+    }
+
+    function studioUserData(estudioId) {
+      return get(/databases/$(database)/documents/estudios/$(estudioId)/usuarios/$(request.auth.uid)).data;
+    }
+
+    // Miembro autenticado, perteneciente al mismo estudioId, con estado == 'activo' y estudio activo
+    function isMemberOfActiveStudio(estudioId) {
+      return isSignedIn() &&
+        matchesTenantClaim(estudioId) &&
+        studioIsActive(estudioId) &&
+        studioUserExists(estudioId) &&
+        studioUserData(estudioId).get('estado', 'activo') == 'activo';
+    }
+
+    function isStudioSuperAdmin(estudioId) {
+      return isMemberOfActiveStudio(estudioId) &&
+        studioUserData(estudioId).get('rol', '') == 'superadmin';
+    }
+
+    function isStudioAdmin(estudioId) {
+      return isMemberOfActiveStudio(estudioId) &&
+        studioUserData(estudioId).get('rol', '') == 'admin';
+    }
+
+    function isStudioStaff(estudioId) {
+      return isStudioSuperAdmin(estudioId) || isStudioAdmin(estudioId);
+    }
+
+    function isStudioAlumno(estudioId) {
+      return isMemberOfActiveStudio(estudioId) &&
+        studioUserData(estudioId).get('rol', '') == 'alumno';
+    }
+
+    function hasActivePreRegistro(estudioId, emailId) {
+      return emailId != '' &&
+        exists(/databases/$(database)/documents/estudios/$(estudioId)/pre_registros/$(emailId)) &&
+        get(/databases/$(database)/documents/estudios/$(estudioId)/pre_registros/$(emailId)).data.get('estado', 'activo') == 'activo';
+    }
+
+    function preRegistroData(estudioId, emailId) {
+      return get(/databases/$(database)/documents/estudios/$(estudioId)/pre_registros/$(emailId)).data;
+    }
+
+    function areValidPrecios(precios) {
+      return precios is map &&
+        precios.keys().hasOnly(['plan_4_clases', 'plan_8_clases', 'plan_12_clases']) &&
+        (!('plan_4_clases' in precios) || (precios.plan_4_clases is number && precios.plan_4_clases > 0)) &&
+        (!('plan_8_clases' in precios) || (precios.plan_8_clases is number && precios.plan_8_clases > 0)) &&
+        (!('plan_12_clases' in precios) || (precios.plan_12_clases is number && precios.plan_12_clases > 0));
+    }
+
+    // =========================================================================
+    // 1. PLATFORM ADMINS (Solo dueño(s) de la plataforma SaaS)
+    // =========================================================================
+    match /platform_admins/{uid} {
+      // Solo lectura propia; listado y cualquier escritura bloqueados desde cliente
+      allow get: if isOwner(uid);
+      allow list, create, update, delete: if false;
+    }
+
+    // =========================================================================
+    // 2. USER DIRECTORY (Resolución rápida uid -> { estudioId, rol, estado, email })
+    // =========================================================================
+    match /user_directory/{uid} {
+      // Lectura propia o platform_owner
+      allow get: if isOwner(uid) || isPlatformOwner();
+      allow list: if isPlatformOwner();
+
+      // Creación estrictamente validada en alta desde un pre-registro activo de un estudio activo
+      // (En producción también se escribe vía Cloud Function callable con Admin SDK)
+      allow create: if isOwner(uid) &&
+        authEmailLower() != '' &&
+        request.resource.data.keys().hasOnly(['estudioId', 'rol', 'estado', 'email']) &&
+        request.resource.data.estudioId is string &&
+        request.resource.data.estudioId.size() > 0 &&
+        studioIsActive(request.resource.data.estudioId) &&
+        hasActivePreRegistro(request.resource.data.estudioId, authEmailLower()) &&
+        request.resource.data.email == authEmailLower() &&
+        request.resource.data.estado == 'activo' &&
+        request.resource.data.rol == preRegistroData(request.resource.data.estudioId, authEmailLower()).get('rol', 'alumno') &&
+        request.resource.data.rol in ['alumno', 'admin', 'superadmin'];
+
+      // Inmutable desde cliente: cambios o bajas solo vía Cloud Functions / Admin SDK
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 3. ESTUDIOS (Aislamiento Total Multi-Tenant bajo estudios/{estudioId})
+    // =========================================================================
+    match /estudios/{estudioId} {
+      // Lectura del documento del estudio:
+      // - platform_owner (incluso si el estudio está pausado)
+      // - Miembro activo de este mismo estudio (solo si activo == true)
+      // - Invitado autenticado con pre-registro activo en este estudio (durante alta directa)
+      allow get: if isPlatformOwner() ||
+        isMemberOfActiveStudio(estudioId) ||
+        (isSignedIn() && studioIsActive(estudioId) && hasActivePreRegistro(estudioId, authEmailLower()));
+
+      // Solo platform_owner puede listar todos los estudios
+      allow list: if isPlatformOwner();
+
+      // Solo platform_owner puede crear nuevos estudios
+      allow create: if isPlatformOwner() &&
+        request.resource.data.nombre is string &&
+        request.resource.data.nombre.size() >= 2 &&
+        request.resource.data.slug is string &&
+        request.resource.data.slug.size() >= 2 &&
+        request.resource.data.activo is bool;
+
+      // Actualización:
+      // - platform_owner puede editar cualquier campo (incluyendo activar/pausar)
+      // - superadmin del estudio (activo) solo puede editar configuración operativa del estudio
+      allow update: if isPlatformOwner() || (
+        isStudioSuperAdmin(estudioId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'nombre',
+          'alias_bancario',
+          'datos_pago_extra',
+          'max_camillas',
+          'horarios_por_dia',
+          'precios',
+          'whatsapp_habilitado'
+        ]) &&
+        request.resource.data.activo == resource.data.activo &&
+        request.resource.data.slug == resource.data.slug &&
+        (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['nombre']) ||
+          (request.resource.data.nombre is string && request.resource.data.nombre.size() >= 2)
+        ) &&
+        (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['max_camillas']) ||
+          (request.resource.data.max_camillas is int && request.resource.data.max_camillas >= 1 && request.resource.data.max_camillas <= 50)
+        ) &&
+        (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['precios']) ||
+          areValidPrecios(request.resource.data.precios)
+        ) &&
+        (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['whatsapp_habilitado']) ||
+          request.resource.data.whatsapp_habilitado is bool
+        )
+      );
+
+      // Nunca borrado físico desde cliente (se pausa con activo: false)
+      allow delete: if false;
+
+      // -----------------------------------------------------------------------
+      // 3.1 SECRETOS / INTEGRACIONES (INACCESIBLE DESDE CLIENTE - SOLO ADMIN SDK)
+      // -----------------------------------------------------------------------
+      match /secretos/{secretDoc} {
+        allow read, write: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // 3.2 PRE-REGISTROS (Invitaciones del estudio — nunca públicos)
+      // -----------------------------------------------------------------------
+      match /pre_registros/{emailId} {
+        // Solo staff activo de este estudio, platform_owner, o el propio invitado autenticado (sin fuga de PII)
+        allow get: if isStudioStaff(estudioId) ||
+          isPlatformOwner() ||
+          (isSignedIn() && studioIsActive(estudioId) && authEmailLower() == emailId);
+
+        allow list: if isStudioStaff(estudioId) || isPlatformOwner();
+
+        // Creación:
+        // - platform_owner puede crear el pre-registro inicial con rol 'superadmin'
+        // - superadmin del estudio puede invitar 'alumno' o 'admin' (profesor)
+        // - admin (profesor) solo puede invitar 'alumno'
+        allow create: if (
+          isPlatformOwner() &&
+          request.resource.data.get('rol', '') == 'superadmin' &&
+          request.resource.data.email == emailId
+        ) || (
+          isStudioSuperAdmin(estudioId) &&
+          request.resource.data.get('rol', 'alumno') in ['alumno', 'admin'] &&
+          request.resource.data.email == emailId
+        ) || (
+          isStudioAdmin(estudioId) &&
+          (!('rol' in request.resource.data) || request.resource.data.rol == 'alumno') &&
+          request.resource.data.email == emailId
+        );
+
+        // Edición: superadmin (no superadmin), admin (solo alumnos, sin escalar rol)
+        allow update: if (
+          isStudioSuperAdmin(estudioId) &&
+          resource.data.get('rol', 'alumno') != 'superadmin' &&
+          request.resource.data.get('rol', 'alumno') in ['alumno', 'admin']
+        ) || (
+          isStudioAdmin(estudioId) &&
+          resource.data.get('rol', 'alumno') == 'alumno' &&
+          (!('rol' in request.resource.data) || request.resource.data.rol == 'alumno')
+        );
+
+        // Borrado: superadmin, admin (solo alumnos), o el propio invitado activo al completar su migración atómica
+        allow delete: if (
+          isStudioSuperAdmin(estudioId) &&
+          resource.data.get('rol', 'alumno') != 'superadmin'
+        ) || (
+          isStudioAdmin(estudioId) &&
+          resource.data.get('rol', 'alumno') == 'alumno'
+        ) || (
+          isSignedIn() &&
+          studioIsActive(estudioId) &&
+          authEmailLower() == emailId &&
+          resource.data.get('estado', 'activo') == 'activo'
+        );
+      }
+
+      // -----------------------------------------------------------------------
+      // 3.3 USUARIOS DEL ESTUDIO (superadmin, admin, alumno)
+      // -----------------------------------------------------------------------
+      match /usuarios/{userId} {
+        // Un miembro activo solo lee su propia ficha; el staff activo del mismo estudio lee toda la subcolección
+        allow get: if isStudioStaff(estudioId) ||
+          (isOwner(userId) && isMemberOfActiveStudio(estudioId));
+        allow list: if isStudioStaff(estudioId);
+
+        // Creación inicial estricta:
+        // - superadmin del estudio (para alumno/admin)
+        // - o migración atómica del propio invitado desde pre_registros activos, sin auto-escalado
+        allow create: if (
+          isStudioSuperAdmin(estudioId) &&
+          request.resource.data.rol in ['alumno', 'admin']
+        ) || (
+          isOwner(userId) &&
+          authEmailLower() != '' &&
+          studioIsActive(estudioId) &&
+          hasActivePreRegistro(estudioId, authEmailLower()) &&
+          request.resource.data.email == authEmailLower() &&
+          request.resource.data.estado == 'activo' &&
+          request.resource.data.get('estudioId', estudioId) == estudioId &&
+          request.resource.data.rol == preRegistroData(estudioId, authEmailLower()).get('rol', 'alumno') &&
+          request.resource.data.rol in ['alumno', 'admin', 'superadmin'] &&
+          (
+            request.resource.data.rol != 'alumno' ||
+            (
+              request.resource.data.plan == preRegistroData(estudioId, authEmailLower()).get('plan', 8) &&
+              request.resource.data.turnos_fijos == preRegistroData(estudioId, authEmailLower()).get('turnos_fijos', preRegistroData(estudioId, authEmailLower()).get('turnosFijos', [])) &&
+              request.resource.data.clases_restantes == 0 &&
+              !('vencimiento_pago' in request.resource.data)
+            )
+          )
+        );
+
+        // Actualización con privilegios mínimos por rol dentro del mismo estudio activo
+        allow update: if (
+          // SuperAdmin del estudio (sin cruzar tenant ni dejar clases_restantes < 0)
+          isStudioSuperAdmin(estudioId) &&
+          request.resource.data.get('estudioId', estudioId) == resource.data.get('estudioId', estudioId) &&
+          request.resource.data.rol in ['alumno', 'admin', 'superadmin'] &&
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['clases_restantes']) ||
+            (request.resource.data.clases_restantes is number && request.resource.data.clases_restantes >= 0)
+          )
+        ) || (
+          // Profesor (admin) actualizando ficha de un alumno del mismo estudio
+          // NO puede cambiar rol, vencimiento_pago, ultimo_pago_timestamp, observaciones_pago ni estudioId
+          isStudioAdmin(estudioId) &&
+          resource.data.rol == 'alumno' &&
+          request.resource.data.rol == 'alumno' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'historial_asistencias',
+            'clases_restantes',
+            'turnos_fijos',
+            'plan',
+            'estado',
+            'feriados_disfrutados',
+            'feriados_sin_descuento',
+            'clases_canceladas'
+          ]) &&
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['clases_restantes']) ||
+            (request.resource.data.clases_restantes is number && request.resource.data.clases_restantes >= 0)
+          )
+        ) || (
+          // Cualquier miembro activo actualizando únicamente su propio fcmToken
+          isOwner(userId) &&
+          isMemberOfActiveStudio(estudioId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fcmToken'])
+        ) || (
+          // Alumno activo marcando su propio presente o avisando inasistencia:
+          // NO puede tocar rol, estado, vencimiento_pago, plan, turnos_fijos, notas ni SUMAR clases_restantes
+          isOwner(userId) &&
+          isStudioAlumno(estudioId) &&
+          resource.data.rol == 'alumno' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'historial_asistencias',
+            'clases_restantes',
+            'clases_canceladas',
+            'fcmToken'
+          ]) &&
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['historial_asistencias']) ||
+            (
+              request.resource.data.historial_asistencias is list &&
+              request.resource.data.historial_asistencias.size() >= resource.data.get('historial_asistencias', []).size()
+            )
+          ) &&
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['clases_restantes']) ||
+            (
+              request.resource.data.clases_restantes is number &&
+              request.resource.data.clases_restantes >= 0 &&
+              request.resource.data.clases_restantes <= resource.data.get('clases_restantes', 0)
+            )
+          )
+        );
+
+        allow delete: if isStudioSuperAdmin(estudioId) && userId != request.auth.uid;
+      }
+
+      // -----------------------------------------------------------------------
+      // 3.4 HISTORIAL DE PAGOS DEL ESTUDIO (Sensible — Financiero)
+      // -----------------------------------------------------------------------
+      match /pagos_historial/{pagoId} {
+        // SuperAdmin del estudio lee todos; el alumno activo del estudio solo lee los propios; admin (profe) sin acceso
+        allow read: if isStudioSuperAdmin(estudioId) ||
+          (isStudioAlumno(estudioId) && resource.data.alumnoId == request.auth.uid);
+
+        allow create: if isStudioSuperAdmin(estudioId) &&
+          request.resource.data.monto is number &&
+          request.resource.data.monto > 0 &&
+          request.resource.data.alumnoId is string;
+
+        allow update, delete: if isStudioSuperAdmin(estudioId);
+      }
+
+      // -----------------------------------------------------------------------
+      // 3.5 FERIADOS DEL ESTUDIO
+      // -----------------------------------------------------------------------
+      match /feriados/{fechaId} {
+        allow read: if isMemberOfActiveStudio(estudioId);
+        allow create, update, delete: if isStudioStaff(estudioId);
+      }
+
+      // -----------------------------------------------------------------------
+      // 3.6 NOTIFICACIONES DEL ESTUDIO
+      // -----------------------------------------------------------------------
+      match /notificaciones/{notifId} {
+        // SuperAdmin lee las del estudio; cada miembro activo lee únicamente las suyas
+        allow read: if isStudioSuperAdmin(estudioId) ||
+          (isMemberOfActiveStudio(estudioId) && resource.data.usuarioId == request.auth.uid);
+
+        // Staff activo puede crear notificaciones a usuarios de su estudio;
+        // miembros activos pueden emitir avisos legítimos hacia 'admin' dentro de su mismo estudio
+        allow create: if isStudioStaff(estudioId) || (
+          isMemberOfActiveStudio(estudioId) &&
+          request.resource.data.usuarioId == 'admin' &&
+          request.resource.data.tipo in ['inasistencia', 'aviso_pago', 'nuevo_alumno']
+        );
+
+        // Miembros activos solo pueden actualizar el campo booleano 'leida' de sus propias notificaciones
+        allow update: if isStudioSuperAdmin(estudioId) || (
+          isMemberOfActiveStudio(estudioId) &&
+          resource.data.usuarioId == request.auth.uid &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['leida']) &&
+          request.resource.data.leida is bool
+        );
+
+        // Borrar notificaciones: SuperAdmin del estudio o el propio miembro activo dueño del documento
+        allow delete: if isStudioSuperAdmin(estudioId) ||
+          (isMemberOfActiveStudio(estudioId) && resource.data.usuarioId == request.auth.uid);
+      }
+
+      // -----------------------------------------------------------------------
+      // 3.7 LOGS DE WHATSAPP DEL ESTUDIO (Solo escritura vía Cloud Functions Admin SDK)
+      // -----------------------------------------------------------------------
+      match /whatsapp_logs/{logId} {
+        allow read: if isStudioSuperAdmin(estudioId);
+        allow write: if false;
+      }
+    }
+
+    // =========================================================================
+    // REGLA POR DEFECTO: DENEGAR TODO LO NO DECLARADO (INCLUYENDO RUTAS LEGACY)
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
