@@ -4,6 +4,7 @@ import Modal from '../../components/common/Modal';
 
 import { useAdminStore } from '../../store/adminStore';
 import { useAuthStore } from '../../store/authStore';
+import { toast, confirmDialog } from '../../store/uiStore';
 import { db } from '../../config/firebase';
 import { declararFeriado, borrarFeriado, obtenerFeriadosDetalle } from '../../services/turnosService';
 
@@ -122,18 +123,24 @@ export default function CalendarioGlobal() {
 
   const handleDeclararFeriado = async () => {
     if (!feriadoDate) return;
-    if (window.confirm(`¿Estás seguro de declarar el día ${feriadoDate} como Feriado? Las clases de ese día se suspenderán automáticamente.`)) {
+    const ok = await confirmDialog({
+      title: 'Declarar feriado',
+      message: `¿Estás seguro de declarar el día ${feriadoDate} como Feriado? Las clases de ese día se suspenderán automáticamente.`,
+      confirmText: 'Sí, declarar feriado',
+      variant: 'danger'
+    });
+    if (ok) {
       setIsSavingFeriado(true);
       try {
         const res = await declararFeriado(db, estudioId, feriadoDate);
         if (res.success) {
-          alert('Feriado declarado con éxito. Las clases del día han sido suspendidas.');
+          toast.success('Feriado declarado con éxito. Las clases del día han sido suspendidas.');
           setIsFeriadoModalOpen(false);
         } else {
-          alert('Hubo un error: ' + res.error);
+          toast.error('Hubo un error: ' + res.error);
         }
       } catch (err) {
-        alert('Error inesperado.');
+        toast.error('Error inesperado.');
       } finally {
         setIsSavingFeriado(false);
       }
@@ -160,18 +167,24 @@ export default function CalendarioGlobal() {
   }, [feriadoTab, isFeriadoModalOpen]);
 
   const handleBorrarFeriado = async (fecha) => {
-    if (window.confirm(`¿Estás seguro de revertir el feriado del ${fecha}? Esto devolverá el calendario a la normalidad.`)) {
+    const ok = await confirmDialog({
+      title: 'Revertir feriado',
+      message: `¿Estás seguro de revertir el feriado del ${fecha}? Esto devolverá el calendario a la normalidad.`,
+      confirmText: 'Sí, revertir',
+      variant: 'danger'
+    });
+    if (ok) {
       setIsLoadingFeriados(true);
       try {
         const res = await borrarFeriado(db, estudioId, fecha);
         if (res.success) {
-          alert('Feriado revertido con éxito.');
+          toast.success('Feriado revertido con éxito.');
           handleFetchFeriados();
         } else {
-          alert('Error al borrar: ' + res.error);
+          toast.error('Error al borrar: ' + res.error);
         }
       } catch (err) {
-        alert('Error inesperado.');
+        toast.error('Error inesperado.');
       } finally {
         setIsLoadingFeriados(false);
       }

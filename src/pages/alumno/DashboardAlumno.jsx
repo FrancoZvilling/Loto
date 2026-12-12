@@ -5,6 +5,7 @@ import Modal from '../../components/common/Modal';
 import { Bell, Calendar, CreditCard, ChevronRight, LogOut, CheckCircle, AlertCircle, AlertTriangle, XCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore';
+import { confirmDialog, toast } from '../../store/uiStore';
 import { generarAgendaUsuario, calcularEstadoPago } from '../../utils/calendarUtils';
 import { db } from '../../config/firebase';
 import { obtenerFeriados } from '../../services/turnosService';
@@ -294,9 +295,16 @@ export default function DashboardAlumno() {
             <span>Notificaciones</span>
             {notificaciones.length > 0 && (
               <button 
-                onClick={() => {
-                  if (window.confirm('¿Seguro que querés borrar todas las notificaciones?')) {
-                    borrarTodasLasNotificaciones(db, estudioId, user.uid);
+                onClick={async () => {
+                  const ok = await confirmDialog({
+                    title: 'Borrar notificaciones',
+                    message: '¿Seguro que querés borrar todas las notificaciones?',
+                    confirmText: 'Borrar todas',
+                    variant: 'danger'
+                  });
+                  if (ok) {
+                    await borrarTodasLasNotificaciones(db, estudioId, user.uid);
+                    toast.success('Notificaciones eliminadas.');
                   }
                 }}
                 className="text-xs text-red-500 font-bold hover:bg-red-50 px-2 py-1 rounded transition-colors"

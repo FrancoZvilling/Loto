@@ -11,7 +11,7 @@ import {
   onSnapshot,
   serverTimestamp
 } from 'firebase/firestore';
-import { getToken } from 'firebase/messaging';
+import { getToken, onMessage } from 'firebase/messaging';
 import { messaging } from '../config/firebase';
 import { isValidEstudioId } from './estudioService';
 
@@ -192,14 +192,21 @@ export const suscribirTieneNotificacionesAdmin = (db, estudioId, onData, onError
 
 /**
  * Solicita permiso de notificaciones push (FCM) y guarda el token en el documento del usuario dentro de su estudio.
+ * Seguro en navegadores sin soporte (ej. Safari iOS fuera de PWA instalada).
  */
 export const requestPushNotificationPermission = async (db, estudioId, usuarioId) => {
   if (!messaging || !isValidEstudioId(estudioId) || !usuarioId) return;
+  if (typeof window === 'undefined' || !('Notification' in window) || !('serviceWorker' in navigator)) {
+    return;
+  }
   const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY;
   if (!vapidKey) return;
 
   try {
-    const permission = await Notification.requestPermission();
+    if (Notification.permission === 'denied') return;
+    const permission = Notification.permission === 'granted'
+      ? 'granted'
+      : await Notification.requestPermission();
     if (permission === 'granted') {
       const token = await getToken(messaging, { vapidKey });
       if (token) {
@@ -208,6 +215,40 @@ export const requestPushNotificationPermission = async (db, estudioId, usuarioId
       }
     }
   } catch (error) {
-    console.error('Error al solicitar permiso de notificaciones push:', error);
+    console.warn('No se pudo activar notificaciones push en este dispositivo:', error?.message || error);
+  }
+};
+
+/**
+ * Limpia el token FCM del usuario al cerrar sesión para evitar recibir push de una cuenta anterior
+ * si se cambia de usuario o estudio en el mismo dispositivo.
+ */
+export const limpiarPushTokenUsuario = async (db, estudioId, usuarioId) => {
+  if (!isValidEstudioId(estudioId) || !usuarioId) return;
+  try {
+    await updateDoc(doc(db, 'estudios', estudioId, 'usuarios', usuarioId), { fcmToken: null });
+  } catch {
+    // Best-effort: no bloquear nunca el cierre de sesión si está offline o desactivado
+  }
+};
+
+/**
+ * Escucha notificaciones push recibidas mientras la app está abierta en primer plano.
+ */
+export const suscribirPushPrimerPlano = (onNotification) => {
+  if (!messaging || typeof onNotification !== 'function') {
+    return () => {};
+  }
+  try {
+    return onMessage(messaging, (payload) => {
+      const title = payload?.data?.title || payload?.notification?.title || 'LOTO';
+      const body = payload?.data?.body || payload?.notification?.body || '';
+      if (body || title) {
+        onNotification({ title, body, data: payload?.data || {} });
+      }
+    });
+  } catch (error) {
+    console.warn('No se pudo suscribir a push en primer plano:', error?.message || error);
+    return () => {};
   }
 };

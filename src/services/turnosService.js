@@ -337,13 +337,16 @@ export const registrarPagoAlumno = async (db, estudioId, uid, monto, nombreAdmin
         ultimo_pago_timestamp: ahoraMs
       });
 
-      // 2. Registrar el historial financiero del estudio
+      // 2. Registrar el historial financiero del estudio (con snapshot previo para permitir anulación segura)
       transaction.set(nuevoPagoRef, {
         alumnoId: uid,
         alumnoNombre: data.nombre,
         monto: monto,
         fecha_pago: new Date().toISOString(),
         vencimiento_otorgado: mesAbonadoStr,
+        vencimiento_anterior: data.vencimiento_pago || null,
+        clases_anteriores: typeof data.clases_restantes === 'number' ? data.clases_restantes : 0,
+        estado: 'activo',
         registrado_por: nombreAdmin
       });
 
@@ -361,6 +364,134 @@ export const registrarPagoAlumno = async (db, estudioId, uid, monto, nombreAdmin
     return { success: true };
   } catch (error) {
     console.error('Error al registrar pago:', error);
+    return { success: false, error: error.message };
+  }
+};
+
+/**
+ * Permite al SuperAdmin ajustar manualmente vencimiento_pago y clases_restantes de un alumno
+ * (útil al migrar alumnos existentes a mitad de mes o corregir saldos).
+ */
+export const ajustarAbonoAlumno = async (db, estudioId, uid, { vencimiento_pago, clases_restantes }) => {
+  if (!isValidEstudioId(estudioId)) {
+    return { success: false, error: 'ID de estudio inválido.' };
+  }
+  if (!uid || typeof uid !== 'string') {
+    return { success: false, error: 'ID de alumno inválido.' };
+  }
+
+  const clasesNum = Number(clases_restantes);
+  if (!Number.isInteger(clasesNum) || clasesNum < 0 || clasesNum > 60) {
+    return { success: false, error: 'Las clases restantes deben ser un número entero entre 0 y 60.' };
+  }
+
+  const vencLimpio = typeof vencimiento_pago === 'string' ? vencimiento_pago.trim() : '';
+  if (vencLimpio && !isValidIsoDate(vencLimpio)) {
+    return { success: false, error: 'La fecha de vencimiento debe tener formato YYYY-MM-DD válido.' };
+  }
+
+  const estudioRef = doc(db, 'estudios', estudioId);
+  const userRef = doc(db, 'estudios', estudioId, 'usuarios', uid);
+
+  try {
+    await runTransaction(db, async (transaction) => {
+      const estudioDoc = await transaction.get(estudioRef);
+      const userDoc = await transaction.get(userRef);
+
+      if (!estudioDoc.exists() || estudioDoc.data()?.activo === false) {
+        throw new Error('El estudio se encuentra temporalmente inactivo.');
+      }
+      if (!userDoc.exists()) {
+        throw new Error('Alumno no encontrado.');
+      }
+      const data = userDoc.data();
+      if (data.rol !== 'alumno') {
+        throw new Error('Solo se puede ajustar el abono de usuarios con rol alumno.');
+      }
+      if (data.estado === 'inactivo') {
+        throw new Error('No se puede ajustar el abono de un alumno inactivo.');
+      }
+
+      transaction.update(userRef, {
+        vencimiento_pago: vencLimpio || null,
+        clases_restantes: clasesNum
+      });
+    });
+    return { success: true };
+  } catch (error) {
+    console.error('Error al ajustar abono del alumno:', error);
+    return { success: false, error: error.message };
+  }
+};
+
+/**
+ * Anula un pago mal registrado de forma atómica: marca el comprobante como 'anulado'
+ * y revierte vencimiento_pago y clases_restantes del alumno si corresponde al último ciclo.
+ */
+export const anularPagoAlumno = async (db, estudioId, pagoId, motivo = '') => {
+  if (!isValidEstudioId(estudioId) || !pagoId) {
+    return { success: false, error: 'Parámetros inválidos.' };
+  }
+
+  const estudioRef = doc(db, 'estudios', estudioId);
+  const pagoRef = doc(db, 'estudios', estudioId, 'pagos_historial', pagoId);
+
+  try {
+    await runTransaction(db, async (transaction) => {
+      const estudioDoc = await transaction.get(estudioRef);
+      const pagoDoc = await transaction.get(pagoRef);
+
+      if (!estudioDoc.exists() || estudioDoc.data()?.activo === false) {
+        throw new Error('El estudio se encuentra temporalmente inactivo.');
+      }
+      if (!pagoDoc.exists()) {
+        throw new Error('Comprobante de pago no encontrado.');
+      }
+
+      const pago = pagoDoc.data();
+      if (pago.estado === 'anulado') {
+        throw new Error('Este pago ya fue anulado anteriormente.');
+      }
+
+      const userRef = pago.alumnoId ? doc(db, 'estudios', estudioId, 'usuarios', pago.alumnoId) : null;
+      const userDoc = userRef ? await transaction.get(userRef) : null;
+
+      transaction.update(pagoRef, {
+        estado: 'anulado',
+        fecha_anulacion: new Date().toISOString(),
+        motivo_anulacion: typeof motivo === 'string' ? motivo.trim() : ''
+      });
+
+      if (userDoc && userDoc.exists()) {
+        const userData = userDoc.data();
+        const coincideVencimiento =
+          pago.vencimiento_otorgado && userData.vencimiento_pago === pago.vencimiento_otorgado;
+
+        if (coincideVencimiento) {
+          let vencimientoRevertido = null;
+          let clasesRevertidas = 0;
+
+          if ('vencimiento_anterior' in pago) {
+            vencimientoRevertido = pago.vencimiento_anterior || null;
+            clasesRevertidas = Math.max(0, Number(pago.clases_anteriores ?? 0));
+          } else if (isValidIsoDate(pago.vencimiento_otorgado)) {
+            const [y, m, d] = pago.vencimiento_otorgado.split('-').map(Number);
+            const prevUtc = new Date(Date.UTC(y, m - 1, d - 30));
+            vencimientoRevertido = `${prevUtc.getUTCFullYear()}-${String(prevUtc.getUTCMonth() + 1).padStart(2, '0')}-${String(prevUtc.getUTCDate()).padStart(2, '0')}`;
+            clasesRevertidas = 0;
+          }
+
+          transaction.update(userRef, {
+            vencimiento_pago: vencimientoRevertido,
+            clases_restantes: clasesRevertidas,
+            ultimo_pago_timestamp: null
+          });
+        }
+      }
+    });
+    return { success: true };
+  } catch (error) {
+    console.error('Error al anular pago:', error);
     return { success: false, error: error.message };
   }
 };
@@ -654,7 +785,9 @@ export const obtenerPagosAlumno = async (db, estudioId, alumnoId) => {
     where('alumnoId', '==', alumnoId)
   );
   const snap = await getDocs(q);
-  const pagos = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const pagos = snap.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .filter((p) => p.estado !== 'anulado');
   pagos.sort((a, b) => new Date(b.fecha_pago) - new Date(a.fecha_pago));
   return pagos;
 };

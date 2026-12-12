@@ -4,6 +4,7 @@ import { useAuthStore } from './store/authStore';
 
 // Layout Components
 import BottomNavigation from './components/layout/BottomNavigation';
+import UIProvider from './components/common/UIProvider';
 
 // Auth Pages
 import Login from './pages/auth/Login';
@@ -80,6 +81,7 @@ function App() {
 
   return (
     <Router>
+      <UIProvider />
       <PWAInstallPrompt />
       <div className="min-h-screen bg-gray-50 pb-16">
         <Routes>

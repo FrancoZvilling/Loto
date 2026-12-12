@@ -228,8 +228,13 @@ service cloud.firestore {
           request.resource.data.email == emailId
         );
 
-        // Edición: superadmin (no superadmin), admin (solo alumnos, sin escalar rol)
+        // Edición: platform_owner (solo superadmin), superadmin (no superadmin), admin (solo alumnos, sin escalar rol)
         allow update: if (
+          isPlatformOwner() &&
+          resource.data.get('rol', '') == 'superadmin' &&
+          request.resource.data.get('rol', '') == 'superadmin' &&
+          request.resource.data.email == emailId
+        ) || (
           isStudioSuperAdmin(estudioId) &&
           resource.data.get('rol', 'alumno') != 'superadmin' &&
           request.resource.data.get('rol', 'alumno') in ['alumno', 'admin']
@@ -239,8 +244,11 @@ service cloud.firestore {
           (!('rol' in request.resource.data) || request.resource.data.rol == 'alumno')
         );
 
-        // Borrado: superadmin, admin (solo alumnos), o el propio invitado activo al completar su migración atómica
+        // Borrado: platform_owner (solo superadmin), superadmin, admin (solo alumnos), o el propio invitado activo al completar su migración atómica
         allow delete: if (
+          isPlatformOwner() &&
+          resource.data.get('rol', '') == 'superadmin'
+        ) || (
           isStudioSuperAdmin(estudioId) &&
           resource.data.get('rol', 'alumno') != 'superadmin'
         ) || (

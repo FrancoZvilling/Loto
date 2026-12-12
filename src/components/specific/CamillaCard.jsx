@@ -1,4 +1,5 @@
 import { CheckCircle2, User, Pencil } from 'lucide-react';
+import { confirmDialog } from '../../store/uiStore';
 
 export default function CamillaCard({ camilla, onMarcarPresente, asistenciaHabilitada, onVerNota }) {
   const { estado, alumno, nota } = camilla;
@@ -155,8 +156,14 @@ export default function CamillaCard({ camilla, onMarcarPresente, asistenciaHabil
         </div>
 
         <button 
-          onClick={() => {
-            if (window.confirm("¿Estás seguro que querés anular el aviso de inasistencia y marcarle el presente?")) {
+          onClick={async () => {
+            const ok = await confirmDialog({
+              title: 'Forzar presente',
+              message: '¿Estás seguro que querés anular el aviso de inasistencia y marcarle el presente?',
+              confirmText: 'Sí, marcar presente',
+              variant: 'primary'
+            });
+            if (ok) {
               onMarcarPresente(camilla.usuarioId);
             }
           }}

@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { CreditCard, CheckCircle, AlertCircle, Building, Copy, ChevronDown, ChevronLeft, AlertTriangle, XCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore';
+import { toast } from '../../store/uiStore';
 import { db } from '../../config/firebase';
 import { crearNotificacion } from '../../services/notificacionesService';
 import { obtenerPagosAlumno } from '../../services/turnosService';
@@ -31,7 +32,7 @@ export default function PagosAlumno() {
       setHasNotified(true);
     } catch (error) {
       console.error("Error al avisar pago:", error);
-      alert('Hubo un error al enviar el aviso. Intentá de nuevo.');
+      toast.error('Hubo un error al enviar el aviso. Intentá de nuevo.');
     } finally {
       setIsNotifying(false);
     }
@@ -71,7 +72,7 @@ export default function PagosAlumno() {
 
   const handleCopy = (text) => {
     navigator.clipboard.writeText(text);
-    alert('¡Copiado al portapapeles!');
+    toast.success('¡Copiado al portapapeles!');
   };
 
   const handleLoadMore = () => {

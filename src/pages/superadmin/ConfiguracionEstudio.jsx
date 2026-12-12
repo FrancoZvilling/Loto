@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { db } from '../../config/firebase';
 import { useAuthStore } from '../../store/authStore';
+import { toast } from '../../store/uiStore';
 import {
   actualizarConfigEstudio,
   ALLOWED_DAYS,
@@ -75,12 +76,12 @@ export default function ConfiguracionEstudio() {
   const handleAgregarHora = (dia) => {
     const raw = (nuevaHoraPorDia[dia] || '').trim();
     if (!/^\d{2}:\d{2}$/.test(raw)) {
-      alert('Ingresá un horario válido en formato HH:MM (ej: 09:00 o 18:30).');
+      toast.warning('Ingresá un horario válido en formato HH:MM (ej: 09:00 o 18:30).');
       return;
     }
     const [hh, mm] = raw.split(':').map(Number);
     if (hh < 0 || hh > 23 || mm < 0 || mm > 59) {
-      alert('Horario fuera de rango.');
+      toast.warning('Horario fuera de rango.');
       return;
     }
 
@@ -127,10 +128,11 @@ export default function ConfiguracionEstudio() {
       });
 
       if (!res.success) {
-        alert('Error al guardar configuración: ' + res.error);
+        toast.error('Error al guardar configuración: ' + res.error);
         return;
       }
 
+      toast.success('Configuración guardada correctamente.');
       setSavedFeedback(true);
       setTimeout(() => setSavedFeedback(false), 3000);
     } finally {
@@ -179,7 +181,7 @@ export default function ConfiguracionEstudio() {
                 type="button"
                 onClick={() => {
                   navigator.clipboard.writeText(registroUrl);
-                  alert('¡Enlace copiado!');
+                  toast.success('¡Enlace copiado!');
                 }}
                 className="p-2 bg-white border border-gray-200 rounded-lg text-gray-700 hover:bg-gray-100 shrink-0"
               >

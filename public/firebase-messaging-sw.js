@@ -17,13 +17,30 @@ const messaging = firebase.messaging();
 messaging.onBackgroundMessage((payload) => {
   console.log('[firebase-messaging-sw.js] Received background message ', payload);
   
-  const notificationTitle = payload.data.title;
+  const notificationTitle = payload?.data?.title || 'LOTO';
   const notificationOptions = {
-    body: payload.data.body,
+    body: payload?.data?.body || 'Tenés una nueva notificación.',
     icon: '/pwa-192x192.png',
     badge: '/pwa-192x192.png',
-    data: payload.data
+    data: payload?.data || {}
   };
 
   self.registration.showNotification(notificationTitle, notificationOptions);
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        if ('focus' in client) {
+          return client.focus();
+        }
+      }
+      if (clients.openWindow) {
+        return clients.openWindow('/');
+      }
+      return null;
+    })
+  );
 });

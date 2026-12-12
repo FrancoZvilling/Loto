@@ -12,8 +12,13 @@ import {
   cargarPerfilEstudio
 } from '../services/authService';
 import { suscribirEstudio, isValidEstudioId } from '../services/estudioService';
-import { requestPushNotificationPermission } from '../services/notificacionesService';
+import {
+  requestPushNotificationPermission,
+  limpiarPushTokenUsuario,
+  suscribirPushPrimerPlano
+} from '../services/notificacionesService';
 import { useAdminStore } from './adminStore';
+import { toast } from './uiStore';
 
 const INITIAL_UNAUTHENTICATED_STATE = {
   user: null,
@@ -35,12 +40,14 @@ export const useAuthStore = create((set, get) => ({
   isInitializing: true,
   unsubscribeSnapshot: null,
   unsubscribeEstudio: null,
+  unsubscribePushMessage: null,
 
   _clearListeners: () => {
-    const { unsubscribeSnapshot, unsubscribeEstudio } = get();
+    const { unsubscribeSnapshot, unsubscribeEstudio, unsubscribePushMessage } = get();
     if (unsubscribeSnapshot) unsubscribeSnapshot();
     if (unsubscribeEstudio) unsubscribeEstudio();
-    set({ unsubscribeSnapshot: null, unsubscribeEstudio: null });
+    if (unsubscribePushMessage) unsubscribePushMessage();
+    set({ unsubscribeSnapshot: null, unsubscribeEstudio: null, unsubscribePushMessage: null });
   },
 
   _attachSessionListeners: (uid, estudioId, role, initialData = null, initialEstudio = null) => {
@@ -57,9 +64,7 @@ export const useAuthStore = create((set, get) => ({
         if (docSnap.exists()) {
           const data = docSnap.data();
           if (data.estado === 'inactivo') {
-            if (typeof alert === 'function') {
-              alert('Tu cuenta ha sido dada de baja o archivada. Serás desconectado.');
-            }
+            toast.warning('Tu cuenta ha sido dada de baja o archivada. Serás desconectado.');
             useAuthStore.getState().logout();
             return;
           }
@@ -76,9 +81,7 @@ export const useAuthStore = create((set, get) => ({
       estudioId,
       (estudioData) => {
         if (!estudioData || estudioData.activo === false) {
-          if (typeof alert === 'function') {
-            alert('El estudio ha sido pausado temporalmente. Serás desconectado.');
-          }
+          toast.warning('El estudio ha sido pausado temporalmente. Serás desconectado.');
           useAuthStore.getState().logout();
           return;
         }
@@ -102,6 +105,10 @@ export const useAuthStore = create((set, get) => ({
 
     if (role === 'superadmin' || role === 'admin' || role === 'alumno') {
       requestPushNotificationPermission(db, estudioId, uid);
+      const unsubPush = suscribirPushPrimerPlano(({ title, body }) => {
+        toast.info(body || title, body ? title : '');
+      });
+      set({ unsubscribePushMessage: unsubPush });
     }
   },
 
@@ -263,6 +270,10 @@ export const useAuthStore = create((set, get) => ({
   },
 
   logout: async () => {
+    const { user, estudioId, role } = get();
+    if (role && role !== 'platform_owner' && estudioId && user?.uid) {
+      await limpiarPushTokenUsuario(db, estudioId, user.uid);
+    }
     await logoutFirebase();
     useAdminStore.getState().cleanup();
     get()._clearListeners();

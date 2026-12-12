@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useAuthStore } from '../../store/authStore';
+import { toast, confirmDialog } from '../../store/uiStore';
 import { db } from '../../config/firebase';
 import { registrarInasistenciaAlumno, obtenerFeriados } from '../../services/turnosService';
 import Modal from '../common/Modal';
@@ -87,19 +88,25 @@ export default function ReportAbsenceButton() {
     if (isSubmitting) return;
     
     const mensajeConfirm = `¿Confirmás tu inasistencia para la clase del ${clase.fechaDisplay}?`;
-    if (!window.confirm(mensajeConfirm)) return;
+    const ok = await confirmDialog({
+      title: 'Confirmar inasistencia',
+      message: mensajeConfirm,
+      confirmText: 'Sí, avisar falta',
+      variant: 'danger'
+    });
+    if (!ok) return;
 
     setIsSubmitting(true);
     const res = await registrarInasistenciaAlumno(db, estudioId, user.uid, clase.fechaIsoString, clase.hora);
     setIsSubmitting(false);
 
     if (res.success) {
-      alert("¡Inasistencia registrada correctamente!");
+      toast.success("¡Inasistencia registrada correctamente!");
       if (clasesFuturas.length === 1) {
         setIsConfirmOpen(false); // Si era la última clase, cerramos el modal
       }
     } else {
-      alert(res.error || "Hubo un error al registrar la inasistencia.");
+      toast.error(res.error || "Hubo un error al registrar la inasistencia.");
     }
   };
 

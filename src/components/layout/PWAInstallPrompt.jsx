@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { X, Share, PlusSquare } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
+import { toast } from '../../store/uiStore';
 
 export default function PWAInstallPrompt() {
   const [deferredPrompt, setDeferredPrompt] = useState(null);
@@ -60,7 +61,7 @@ export default function PWAInstallPrompt() {
       setDeferredPrompt(null);
     } else {
       // Si el navegador no dio el prompt automático, le damos instrucciones a mano para Android
-      alert("Para instalar la app: Tocá los 3 puntitos (Menú) arriba a la derecha en Chrome y elegí 'Instalar aplicación' o 'Agregar a la pantalla principal'.");
+      toast.info("Para instalar la app: tocá los 3 puntitos (Menú) arriba a la derecha en Chrome y elegí 'Instalar aplicación' o 'Agregar a la pantalla principal'.");
     }
   };
 

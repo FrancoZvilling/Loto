@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useAuthStore } from '../../store/authStore';
 import { useAdminStore } from '../../store/adminStore';
+import { toast } from '../../store/uiStore';
 import CamillaCard from '../../components/specific/CamillaCard';
 import { ChevronLeft, ChevronRight, CalendarDays, Info, ToggleLeft, ToggleRight } from 'lucide-react';
 import { db } from '../../config/firebase';
@@ -141,11 +142,11 @@ export default function AsistenciasDiarias() {
     try {
       const res = await registrarAsistenciaAlumno(db, estudioId, usuarioId, fechaIsoString, horaSeleccionada);
       if (!res.success) {
-        alert("Error al registrar asistencia: " + res.error);
+        toast.error("Error al registrar asistencia: " + res.error);
       }
     } catch (error) {
       console.error(error);
-      alert("Hubo un problema de conexión al registrar el presente.");
+      toast.error("Hubo un problema de conexión al registrar el presente.");
     }
   };
 

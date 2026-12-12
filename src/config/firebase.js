@@ -22,7 +22,16 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 const functions = getFunctions(app, 'southamerica-east1');
-const messaging = typeof window !== 'undefined' ? getMessaging(app) : null;
+
+let messaging = null;
+if (typeof window !== 'undefined' && 'Notification' in window && 'serviceWorker' in navigator) {
+  try {
+    messaging = getMessaging(app);
+  } catch (err) {
+    console.warn('Firebase Messaging no soportado en este navegador:', err?.message || err);
+    messaging = null;
+  }
+}
 
 // Export instances
 export { app, auth, db, functions, messaging };

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import TurnoCard from '../../components/specific/TurnoCard';
 import { useAuthStore } from '../../store/authStore';
+import { toast, confirmDialog } from '../../store/uiStore';
 import { Calendar, History, CheckCircle, AlertCircle, ChevronDown, ChevronUp, Folder } from 'lucide-react';
 import { db } from '../../config/firebase';
 import { generarAgendaUsuario } from '../../utils/calendarUtils';
@@ -61,16 +62,25 @@ export default function TurnosAlumno() {
   };
 
   const handleCancelarClick = async (turno) => {
-    if (turno.isCancelado || turno.isAusente) return alert("Ya avisaste tu inasistencia para este turno.");
+    if (turno.isCancelado || turno.isAusente) {
+      toast.info("Ya avisaste tu inasistencia para este turno.");
+      return;
+    }
     
     const mensajeConfirm = `¿Confirmás tu inasistencia para la clase del ${turno.fecha}?`;
+    const ok = await confirmDialog({
+      title: 'Avisar inasistencia',
+      message: mensajeConfirm,
+      confirmText: 'Sí, avisar falta',
+      variant: 'danger'
+    });
 
-    if (window.confirm(mensajeConfirm)) {
+    if (ok) {
       const res = await registrarInasistenciaAlumno(db, estudioId, user.uid, turno.fechaIsoString, turno.hora);
       if (res.success) {
-        alert("Aviso de inasistencia enviado correctamente.");
+        toast.success("Aviso de inasistencia enviado correctamente.");
       } else {
-        alert("Error al enviar el aviso: " + res.error);
+        toast.error("Error al enviar el aviso: " + res.error);
       }
     }
   };

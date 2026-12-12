@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Users, Search, Calendar, LogOut, Archive, Pencil, Trash2 } from 'lucide-react';
 import { useAdminStore } from '../../store/adminStore';
 import { useAuthStore } from '../../store/authStore';
+import { toast, confirmDialog } from '../../store/uiStore';
 import { db } from '../../config/firebase';
 import { archivarUsuario, eliminarPreRegistro } from '../../services/authService';
 import ModificarHorariosModal from '../../components/admin/ModificarHorariosModal';
@@ -19,20 +20,25 @@ export default function ListaAlumnos() {
   const { logout, estudioId } = useAuthStore();
 
   const handleArchivar = async (usuario) => {
-    const confirmacion = window.confirm(
-      `¿Estás seguro de que querés archivar a ${usuario.nombre}? Dejará de aparecer en las listas activas y se liberarán sus turnos.`
-    );
+    const confirmacion = await confirmDialog({
+      title: 'Archivar alumno',
+      message: `¿Estás seguro de que querés archivar a ${usuario.nombre}? Dejará de aparecer en las listas activas y se liberarán sus turnos.`,
+      confirmText: 'Archivar',
+      variant: 'danger'
+    });
     if (!confirmacion) return;
 
     try {
       setIsArchivingId(usuario.id);
       const res = await archivarUsuario(db, estudioId, usuario.id, usuario.isPreRegistro);
       if (!res.success) {
-        alert("Error al archivar alumno: " + res.error);
+        toast.error("Error al archivar alumno: " + res.error);
+      } else {
+        toast.success(`${usuario.nombre} archivado correctamente.`);
       }
     } catch (error) {
       console.error("Error al archivar alumno:", error);
-      alert("Ocurrió un error inesperado al archivar al alumno.");
+      toast.error("Ocurrió un error inesperado al archivar al alumno.");
     } finally {
       setIsArchivingId(null);
     }
@@ -40,20 +46,25 @@ export default function ListaAlumnos() {
 
   const handleEliminarPreRegistro = async (usuario) => {
     if (!usuario?.isPreRegistro) return;
-    const confirmacion = window.confirm(
-      `¿Eliminar definitivamente la invitación de ${usuario.nombre} (${usuario.email})? Se liberará el email y sus horarios asignados.`
-    );
+    const confirmacion = await confirmDialog({
+      title: 'Eliminar invitación',
+      message: `¿Eliminar definitivamente la invitación de ${usuario.nombre} (${usuario.email})? Se liberará el email y sus horarios asignados.`,
+      confirmText: 'Eliminar',
+      variant: 'danger'
+    });
     if (!confirmacion) return;
 
     try {
       setIsDeletingId(usuario.id);
       const res = await eliminarPreRegistro(db, estudioId, usuario.id);
       if (!res.success) {
-        alert("Error al eliminar la invitación: " + res.error);
+        toast.error("Error al eliminar la invitación: " + res.error);
+      } else {
+        toast.success('Invitación eliminada.');
       }
     } catch (error) {
       console.error("Error al eliminar pre-registro:", error);
-      alert("Ocurrió un error inesperado al eliminar la invitación.");
+      toast.error("Ocurrió un error inesperado al eliminar la invitación.");
     } finally {
       setIsDeletingId(null);
     }

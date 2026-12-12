@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useAdminStore } from '../../store/adminStore';
 import { useAuthStore } from '../../store/authStore';
+import { toast } from '../../store/uiStore';
 import { UserPlus, Calendar, Check, AlertCircle } from 'lucide-react';
 import Modal from '../../components/common/Modal';
 import { db } from '../../config/firebase';
@@ -94,7 +95,7 @@ export default function AltaAlumno() {
       if (seleccionados.length < maxSelecciones) {
         setSeleccionados([...seleccionados, { id: idSeleccion, dia, hora }]);
       } else {
-        alert(`Has alcanzado el límite de ${maxSelecciones} turnos fijos por semana para el plan de ${plan} clases.`);
+        toast.warning(`Has alcanzado el límite de ${maxSelecciones} turnos fijos por semana para el plan de ${plan} clases.`);
       }
     }
   };
@@ -112,15 +113,15 @@ export default function AltaAlumno() {
 
   const handleGuardar = async () => {
     if (!formData.nombre || !formData.email) {
-      alert("Por favor completa el nombre y el email.");
+      toast.warning("Por favor completa el nombre y el email.");
       return;
     }
     if (!isEmailValido(formData.email)) {
-      alert("El correo debe ser obligatoriamente de Gmail, Hotmail, Outlook, Yahoo o Live.");
+      toast.warning("El correo debe ser obligatoriamente de Gmail, Hotmail, Outlook, Yahoo o Live.");
       return;
     }
     if (seleccionados.length === 0) {
-      alert("Por favor asigna al menos un horario fijo.");
+      toast.warning("Por favor asigna al menos un horario fijo.");
       return;
     }
 
@@ -142,7 +143,7 @@ export default function AltaAlumno() {
       );
       
       if (emailYaRegistrado) {
-        alert("Error: Este email ya está registrado para otro alumno o profesor. Por favor usa un email diferente.");
+        toast.error("Este email ya está registrado para otro alumno o profesor. Por favor usa un email diferente.");
         setIsSaving(false);
         return;
       }
@@ -158,14 +159,14 @@ export default function AltaAlumno() {
       });
 
       if (!res.success) {
-        alert("Hubo un error al guardar los datos: " + res.error);
+        toast.error("Hubo un error al guardar los datos: " + res.error);
         return;
       }
 
       setIsSuccessModalOpen(true);
     } catch (error) {
       console.error("Error al guardar pre-registro: ", error);
-      alert("Hubo un error al guardar los datos. Revisa tu conexión.");
+      toast.error("Hubo un error al guardar los datos. Revisa tu conexión.");
     } finally {
       setIsSaving(false);
     }

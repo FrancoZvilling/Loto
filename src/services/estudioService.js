@@ -476,6 +476,80 @@ export const consultarEstudioPublicoPorSlug = async (slug) => {
 };
 
 /**
+ * Obtiene las invitaciones (pre_registros) pendientes con rol 'superadmin' de un estudio
+ * (uso exclusivo de platform_owner).
+ */
+export const obtenerInvitacionesSuperAdmin = async (db, estudioId) => {
+  if (!isValidEstudioId(estudioId)) return [];
+  try {
+    const q = query(
+      collection(db, 'estudios', estudioId, 'pre_registros'),
+      where('rol', '==', 'superadmin')
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  } catch (error) {
+    console.error('Error leyendo invitaciones de superadmin:', error);
+    return [];
+  }
+};
+
+/**
+ * Reemplaza o crea la invitación pendiente del SuperAdmin inicial de un estudio
+ * (borra atómicamente el email mal tipeado si se pasa emailAnterior).
+ */
+export const reemplazarInvitacionSuperAdmin = async (
+  db,
+  estudioId,
+  { nuevoEmail, nombre, telefono = '', emailAnterior = null }
+) => {
+  if (!isValidEstudioId(estudioId)) {
+    return { success: false, error: 'ID de estudio inválido.' };
+  }
+  const emailLimpio = typeof nuevoEmail === 'string' ? nuevoEmail.trim().toLowerCase() : '';
+  const nombreLimpio = typeof nombre === 'string' ? nombre.trim() : '';
+  const telefonoLimpio = typeof telefono === 'string' ? telefono.trim() : '';
+  const anteriorLimpio = typeof emailAnterior === 'string' ? emailAnterior.trim().toLowerCase() : '';
+
+  if (!emailLimpio || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(emailLimpio)) {
+    return { success: false, error: 'Ingresá un email válido para el dueño del estudio.' };
+  }
+  if (nombreLimpio.length < 2) {
+    return { success: false, error: 'El nombre del dueño debe tener al menos 2 caracteres.' };
+  }
+
+  try {
+    const estudioRef = doc(db, 'estudios', estudioId);
+    const estudioSnap = await getDoc(estudioRef);
+    if (!estudioSnap.exists()) {
+      return { success: false, error: 'Estudio no encontrado.' };
+    }
+
+    const batch = writeBatch(db);
+    if (anteriorLimpio && anteriorLimpio !== emailLimpio) {
+      const oldRef = doc(db, 'estudios', estudioId, 'pre_registros', anteriorLimpio);
+      batch.delete(oldRef);
+    }
+
+    const newRef = doc(db, 'estudios', estudioId, 'pre_registros', emailLimpio);
+    batch.set(newRef, {
+      nombre: nombreLimpio,
+      email: emailLimpio,
+      telefono: telefonoLimpio,
+      rol: 'superadmin',
+      estado: 'activo',
+      fecha_registro: new Date().toISOString()
+    });
+
+    await batch.commit();
+    return { success: true, email: emailLimpio };
+  } catch (error) {
+    console.error('Error reemplazando invitación de superadmin:', error);
+    return { success: false, error: error.message };
+  }
+};
+
+/**
  * Guarda credenciales privadas de integraciones (ej. WhatsApp) exclusivamente vía Cloud Function callable,
  * escribiendo en estudios/{estudioId}/secretos/integraciones (inaccesible desde cliente).
  */

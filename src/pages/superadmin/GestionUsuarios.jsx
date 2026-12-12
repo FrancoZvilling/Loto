@@ -9,6 +9,7 @@ import Modal from '../../components/common/Modal';
 
 import { useAdminStore } from '../../store/adminStore';
 import { useAuthStore } from '../../store/authStore';
+import { toast, confirmDialog } from '../../store/uiStore';
 import ModificarHorariosModal from '../../components/admin/ModificarHorariosModal';
 import EditarDatosUsuarioModal from '../../components/admin/EditarDatosUsuarioModal';
 
@@ -92,32 +93,56 @@ export default function GestionUsuarios() {
   };
 
   const handleArchivar = async (usuario) => {
-    if (window.confirm(`¿Estás seguro de que querés archivar a ${usuario.nombre}? Dejará de aparecer en las listas activas.`)) {
+    const ok = await confirmDialog({
+      title: 'Archivar usuario',
+      message: `¿Estás seguro de que querés archivar a ${usuario.nombre}? Dejará de aparecer en las listas activas.`,
+      confirmText: 'Archivar',
+      variant: 'danger'
+    });
+    if (ok) {
       setMenuAbiertoId(null);
       const res = await archivarUsuario(db, estudioId, usuario.id, usuario.isPreRegistro);
       if (!res.success) {
-        alert("Error al archivar: " + res.error);
+        toast.error("Error al archivar: " + res.error);
+      } else {
+        toast.success(`${usuario.nombre} archivado.`);
       }
     }
   };
 
   const handleReactivar = async (usuario) => {
-    if (window.confirm(`¿Estás seguro de que querés reactivar a ${usuario.nombre}? Volverá a tener acceso a la aplicación.`)) {
+    const ok = await confirmDialog({
+      title: 'Reactivar usuario',
+      message: `¿Estás seguro de que querés reactivar a ${usuario.nombre}? Volverá a tener acceso a la aplicación.`,
+      confirmText: 'Reactivar',
+      variant: 'success'
+    });
+    if (ok) {
       setMenuAbiertoId(null);
       const res = await reactivarUsuario(db, estudioId, usuario.id, usuario.isPreRegistro);
       if (!res.success) {
-        alert("Error al reactivar: " + res.error);
+        toast.error("Error al reactivar: " + res.error);
+      } else {
+        toast.success(`${usuario.nombre} reactivado.`);
       }
     }
   };
 
   const handleEliminarPreRegistro = async (usuario) => {
     if (!usuario?.isPreRegistro) return;
-    if (window.confirm(`¿Eliminar definitivamente la invitación de ${usuario.nombre} (${usuario.email})? Se liberará el email y sus horarios asignados.`)) {
+    const ok = await confirmDialog({
+      title: 'Eliminar invitación',
+      message: `¿Eliminar definitivamente la invitación de ${usuario.nombre} (${usuario.email})? Se liberará el email y sus horarios asignados.`,
+      confirmText: 'Eliminar',
+      variant: 'danger'
+    });
+    if (ok) {
       setMenuAbiertoId(null);
       const res = await eliminarPreRegistro(db, estudioId, usuario.id);
       if (!res.success) {
-        alert("Error al eliminar la invitación: " + res.error);
+        toast.error("Error al eliminar la invitación: " + res.error);
+      } else {
+        toast.success('Invitación eliminada.');
       }
     }
   };
@@ -138,11 +163,11 @@ export default function GestionUsuarios() {
 
   const handleGuardarProfesor = async () => {
     if (!profeForm.nombre || !profeForm.email) {
-      alert('Por favor completá el nombre y el email del profesor.');
+      toast.warning('Por favor completá el nombre y el email del profesor.');
       return;
     }
     if (!isEmailValido(profeForm.email)) {
-      alert("El correo debe ser obligatoriamente de Gmail, Hotmail, Outlook, Yahoo o Live.");
+      toast.warning("El correo debe ser obligatoriamente de Gmail, Hotmail, Outlook, Yahoo o Live.");
       return;
     }
     try {
@@ -163,7 +188,7 @@ export default function GestionUsuarios() {
       );
       
       if (emailYaRegistrado) {
-        alert("Error: Este email ya está registrado para otro alumno o profesor. Por favor usa un email diferente.");
+        toast.error("Este email ya está registrado para otro alumno o profesor. Por favor usa un email diferente.");
         setIsSavingProfe(false);
         return;
       }
@@ -175,14 +200,14 @@ export default function GestionUsuarios() {
         rol: 'admin'
       });
       if (!res.success) {
-        alert('Hubo un error al guardar: ' + res.error);
+        toast.error('Hubo un error al guardar: ' + res.error);
         return;
       }
       setIsProfeModalOpen(false);
       setIsProfeSuccess(true);
     } catch (error) {
       console.error('Error al pre-cargar profesor:', error);
-      alert('Hubo un error al guardar. Revisá tu conexión.');
+      toast.error('Hubo un error al guardar. Revisá tu conexión.');
     } finally {
       setIsSavingProfe(false);
     }
@@ -281,9 +306,16 @@ export default function GestionUsuarios() {
               <h3 className="font-bold text-gray-800">Avisos del Sistema</h3>
               {notificacionesAdmin.length > 0 && (
                 <button 
-                  onClick={() => {
-                    if(window.confirm('¿Borrar todas las notificaciones?')) {
-                      borrarTodasLasNotificaciones(db, estudioId, 'admin');
+                  onClick={async () => {
+                    const ok = await confirmDialog({
+                      title: 'Borrar notificaciones',
+                      message: '¿Borrar todas las notificaciones?',
+                      confirmText: 'Borrar todas',
+                      variant: 'danger'
+                    });
+                    if (ok) {
+                      await borrarTodasLasNotificaciones(db, estudioId, 'admin');
+                      toast.success('Notificaciones eliminadas.');
                     }
                   }}
                   className="flex items-center text-xs text-red-500 font-bold hover:bg-red-50 px-2 py-1 rounded transition-colors"

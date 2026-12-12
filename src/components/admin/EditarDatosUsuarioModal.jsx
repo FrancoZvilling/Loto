@@ -4,6 +4,7 @@ import Modal from '../common/Modal';
 import { db } from '../../config/firebase';
 import { actualizarDatosUsuario } from '../../services/authService';
 import { useAuthStore } from '../../store/authStore';
+import { toast } from '../../store/uiStore';
 
 export default function EditarDatosUsuarioModal({ isOpen, onClose, usuario }) {
   const estudioId = useAuthStore((state) => state.estudioId);
@@ -24,7 +25,7 @@ export default function EditarDatosUsuarioModal({ isOpen, onClose, usuario }) {
     e.preventDefault();
     const nombreLimpio = nombre.trim();
     if (nombreLimpio.length < 2) {
-      alert('El nombre debe tener al menos 2 caracteres.');
+      toast.warning('El nombre debe tener al menos 2 caracteres.');
       return;
     }
 
@@ -38,13 +39,14 @@ export default function EditarDatosUsuarioModal({ isOpen, onClose, usuario }) {
         Boolean(usuario.isPreRegistro)
       );
       if (!res.success) {
-        alert('Error al guardar los datos: ' + res.error);
+        toast.error('Error al guardar los datos: ' + res.error);
         return;
       }
+      toast.success('Datos actualizados correctamente.');
       onClose();
     } catch (error) {
       console.error('Error actualizando usuario:', error);
-      alert('Ocurrió un error al actualizar los datos.');
+      toast.error('Ocurrió un error al actualizar los datos.');
     } finally {
       setIsSaving(false);
     }

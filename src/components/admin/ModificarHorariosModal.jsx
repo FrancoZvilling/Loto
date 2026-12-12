@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useAdminStore } from '../../store/adminStore';
 import { useAuthStore } from '../../store/authStore';
+import { toast } from '../../store/uiStore';
 import { db } from '../../config/firebase';
 import { actualizarHorariosAlumno } from '../../services/turnosService';
 import { construirGrillaMaestra } from '../../utils/calendarUtils';
@@ -81,7 +82,7 @@ export default function ModificarHorariosModal({ isOpen, onClose, alumno }) {
       if (seleccionados.length < maxSelecciones) {
         setSeleccionados([...seleccionados, { id: idSeleccion, dia, hora }]);
       } else {
-        alert(`El plan seleccionado (${nuevoPlan} clases) solo permite ${maxSelecciones} turnos fijos por semana.`);
+        toast.warning(`El plan seleccionado (${nuevoPlan} clases) solo permite ${maxSelecciones} turnos fijos por semana.`);
       }
     }
   };
@@ -99,7 +100,7 @@ export default function ModificarHorariosModal({ isOpen, onClose, alumno }) {
 
   const handleGuardar = async () => {
     if (seleccionados.length === 0) {
-      alert("Debes seleccionar al menos un horario fijo.");
+      toast.warning("Debes seleccionar al menos un horario fijo.");
       return;
     }
     
@@ -113,15 +114,15 @@ export default function ModificarHorariosModal({ isOpen, onClose, alumno }) {
       });
 
       if (!res.success) {
-        alert("Hubo un error al guardar los cambios: " + res.error);
+        toast.error("Hubo un error al guardar los cambios: " + res.error);
         return;
       }
 
-      alert('Horarios actualizados exitosamente.');
+      toast.success('Horarios actualizados exitosamente.');
       onClose();
     } catch (error) {
       console.error("Error al actualizar horarios: ", error);
-      alert("Hubo un error al guardar los cambios.");
+      toast.error("Hubo un error al guardar los cambios.");
     } finally {
       setIsSaving(false);
     }

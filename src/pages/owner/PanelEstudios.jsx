@@ -10,14 +10,18 @@ import {
   Users,
   DollarSign,
   Link as LinkIcon,
-  ShieldCheck
+  ShieldCheck,
+  UserCog
 } from 'lucide-react';
 import { db } from '../../config/firebase';
 import { useAuthStore } from '../../store/authStore';
+import { toast, confirmDialog } from '../../store/uiStore';
 import {
   suscribirEstudios,
   crearEstudio,
   cambiarEstadoEstudio,
+  obtenerInvitacionesSuperAdmin,
+  reemplazarInvitacionSuperAdmin,
   normalizeSlug,
   DEFAULT_PRECIOS,
   DEFAULT_MAX_CAMILLAS
@@ -51,6 +55,13 @@ export default function PanelEstudios() {
   const [isSaving, setIsSaving] = useState(false);
   const [togglingId, setTogglingId] = useState(null);
   const [createdStudioInfo, setCreatedStudioInfo] = useState(null);
+
+  // Modal: Corregir / Reemplazar invitación SuperAdmin inicial
+  const [studioEditandoOwner, setStudioEditandoOwner] = useState(null);
+  const [invitacionPendiente, setInvitacionPendiente] = useState(null);
+  const [loadingOwnerInvite, setLoadingOwnerInvite] = useState(false);
+  const [savingOwnerInvite, setSavingOwnerInvite] = useState(false);
+  const [ownerForm, setOwnerForm] = useState({ nombre: '', email: '', telefono: '' });
 
   useEffect(() => {
     const unsub = suscribirEstudios(
@@ -101,11 +112,11 @@ export default function PanelEstudios() {
   const handleCrearEstudio = async (e) => {
     e.preventDefault();
     if (!form.nombre.trim() || !form.slug.trim()) {
-      alert('Completá el nombre y el slug del estudio.');
+      toast.warning('Completá el nombre y el slug del estudio.');
       return;
     }
     if (!form.superadminNombre.trim() || !form.superadminEmail.trim()) {
-      alert('Completá el nombre y email del dueño inicial (SuperAdmin).');
+      toast.warning('Completá el nombre y email del dueño inicial (SuperAdmin).');
       return;
     }
 
@@ -127,7 +138,7 @@ export default function PanelEstudios() {
 
       const res = await crearEstudio(db, payload);
       if (!res.success) {
-        alert('Error al crear estudio: ' + res.error);
+        toast.error('Error al crear estudio: ' + res.error);
         return;
       }
 
@@ -150,7 +161,13 @@ export default function PanelEstudios() {
       ? 'Sus usuarios volverán a poder operar con normalidad.'
       : 'Todos sus usuarios quedarán bloqueados y será excluido de los procesos automáticos.';
 
-    if (!window.confirm(`¿Confirmás ${accion} el estudio "${estudio.nombre}"? ${detalle}`)) {
+    const ok = await confirmDialog({
+      title: `${nuevoEstado ? 'Activar' : 'Pausar'} estudio`,
+      message: `¿Confirmás ${accion} el estudio "${estudio.nombre}"? ${detalle}`,
+      confirmText: nuevoEstado ? 'Activar' : 'Pausar',
+      variant: nuevoEstado ? 'success' : 'danger'
+    });
+    if (!ok) {
       return;
     }
 
@@ -158,7 +175,9 @@ export default function PanelEstudios() {
     try {
       const res = await cambiarEstadoEstudio(db, estudio.id, nuevoEstado);
       if (!res.success) {
-        alert('Error al cambiar estado del estudio: ' + res.error);
+        toast.error('Error al cambiar estado del estudio: ' + res.error);
+      } else {
+        toast.success(`Estudio "${estudio.nombre}" ${nuevoEstado ? 'activado' : 'pausado'}.`);
       }
     } finally {
       setTogglingId(null);
@@ -169,7 +188,53 @@ export default function PanelEstudios() {
 
   const handleCopy = (text) => {
     navigator.clipboard.writeText(text);
-    alert('Enlace copiado al portapapeles.');
+    toast.success('Enlace copiado al portapapeles.');
+  };
+
+  const handleAbrirEditarOwner = async (estudio) => {
+    setStudioEditandoOwner(estudio);
+    setInvitacionPendiente(null);
+    setOwnerForm({ nombre: '', email: '', telefono: '' });
+    setLoadingOwnerInvite(true);
+    try {
+      const invitaciones = await obtenerInvitacionesSuperAdmin(db, estudio.id);
+      const primera = invitaciones[0] || null;
+      setInvitacionPendiente(primera);
+      if (primera) {
+        setOwnerForm({
+          nombre: primera.nombre || '',
+          email: primera.email || primera.id || '',
+          telefono: primera.telefono || ''
+        });
+      }
+    } finally {
+      setLoadingOwnerInvite(false);
+    }
+  };
+
+  const handleGuardarInvitacionOwner = async (e) => {
+    e.preventDefault();
+    if (!studioEditandoOwner) return;
+
+    setSavingOwnerInvite(true);
+    try {
+      const res = await reemplazarInvitacionSuperAdmin(db, studioEditandoOwner.id, {
+        nuevoEmail: ownerForm.email,
+        nombre: ownerForm.nombre,
+        telefono: ownerForm.telefono,
+        emailAnterior: invitacionPendiente?.email || invitacionPendiente?.id || null
+      });
+
+      if (!res.success) {
+        toast.error('Error al actualizar invitación: ' + res.error);
+        return;
+      }
+
+      toast.success(`Invitación de SuperAdmin actualizada para ${res.email}.`);
+      setStudioEditandoOwner(null);
+    } finally {
+      setSavingOwnerInvite(false);
+    }
   };
 
   return (
@@ -297,22 +362,32 @@ export default function PanelEstudios() {
                   </div>
                 </div>
 
-                <button
-                  onClick={() => handleToggleEstado(estudio)}
-                  disabled={togglingId === estudio.id}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors active:scale-95 disabled:opacity-50 ${
-                    estudio.activo
-                      ? 'bg-red-50 text-red-600 hover:bg-red-100 border border-red-100'
-                      : 'bg-green-50 text-green-700 hover:bg-green-100 border border-green-100'
-                  }`}
-                >
-                  <Power size={14} />
-                  {togglingId === estudio.id
-                    ? 'Actualizando...'
-                    : estudio.activo
-                      ? 'Pausar'
-                      : 'Activar'}
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    onClick={() => handleAbrirEditarOwner(estudio)}
+                    className="px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-blue-50 text-[#3B4ED8] hover:bg-blue-100 border border-blue-100 transition-colors active:scale-95"
+                    title="Corregir o reenviar invitación del SuperAdmin"
+                  >
+                    <UserCog size={14} />
+                    <span>Dueño</span>
+                  </button>
+                  <button
+                    onClick={() => handleToggleEstado(estudio)}
+                    disabled={togglingId === estudio.id}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors active:scale-95 disabled:opacity-50 ${
+                      estudio.activo
+                        ? 'bg-red-50 text-red-600 hover:bg-red-100 border border-red-100'
+                        : 'bg-green-50 text-green-700 hover:bg-green-100 border border-green-100'
+                    }`}
+                  >
+                    <Power size={14} />
+                    {togglingId === estudio.id
+                      ? 'Actualizando...'
+                      : estudio.activo
+                        ? 'Pausar'
+                        : 'Activar'}
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
@@ -523,6 +598,115 @@ export default function PanelEstudios() {
             >
               Listo
             </button>
+          </div>
+        )}
+      </Modal>
+
+      {/* Modal: Corregir o Reenviar Invitación SuperAdmin */}
+      <Modal
+        isOpen={Boolean(studioEditandoOwner)}
+        onClose={() => setStudioEditandoOwner(null)}
+        title={studioEditandoOwner ? `Dueño: ${studioEditandoOwner.nombre}` : 'Invitación SuperAdmin'}
+      >
+        {studioEditandoOwner && (
+          <div className="py-1 space-y-4">
+            {loadingOwnerInvite ? (
+              <div className="py-8 text-center text-sm font-semibold text-gray-400">
+                Consultando invitación...
+              </div>
+            ) : (
+              <form onSubmit={handleGuardarInvitacionOwner} className="space-y-4">
+                {invitacionPendiente ? (
+                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-800 font-medium">
+                    Invitación pendiente actual:{' '}
+                    <strong className="font-mono">{invitacionPendiente.email || invitacionPendiente.id}</strong>.
+                    Si cambiás el correo, se eliminará la invitación anterior automáticamente.
+                  </div>
+                ) : (
+                  <div className="bg-blue-50 border border-blue-100 rounded-xl p-3 text-xs text-blue-800 font-medium">
+                    No hay invitaciones pendientes de SuperAdmin (el dueño inicial ya se registró). Podés enviar una nueva invitación de SuperAdmin si necesitás sumar o reemplazar un propietario.
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1">
+                    Nombre del Dueño
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    value={ownerForm.nombre}
+                    onChange={(e) => setOwnerForm({ ...ownerForm, nombre: e.target.value })}
+                    placeholder="Ej. Ana García"
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#3B4ED8]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1">
+                    Email del Dueño (SuperAdmin)
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={ownerForm.email}
+                    onChange={(e) => setOwnerForm({ ...ownerForm, email: e.target.value.trim().toLowerCase() })}
+                    placeholder="Ej. ana@gmail.com"
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#3B4ED8]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1">
+                    Teléfono (opcional)
+                  </label>
+                  <input
+                    type="tel"
+                    value={ownerForm.telefono}
+                    onChange={(e) => setOwnerForm({ ...ownerForm, telefono: e.target.value })}
+                    placeholder="Ej. 3541123456"
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#3B4ED8]"
+                  />
+                </div>
+
+                <div className="bg-gray-50 border border-gray-200 rounded-xl p-3 flex items-center justify-between gap-2">
+                  <span className="text-xs font-mono text-gray-600 truncate">
+                    {getRegistroUrl(studioEditandoOwner.slug)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(getRegistroUrl(studioEditandoOwner.slug))}
+                    className="p-1.5 bg-white border border-gray-200 rounded-lg text-gray-700 hover:bg-gray-100 shrink-0"
+                    title="Copiar enlace de registro"
+                  >
+                    <Copy size={14} />
+                  </button>
+                </div>
+
+                <div className="flex gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setStudioEditandoOwner(null)}
+                    disabled={savingOwnerInvite}
+                    className="flex-1 py-3 bg-gray-100 text-gray-600 font-bold rounded-xl text-sm hover:bg-gray-200 transition-colors"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingOwnerInvite}
+                    className="flex-1 py-3 bg-[#3B4ED8] text-white font-bold rounded-xl text-sm hover:bg-[#24338F] transition-colors disabled:opacity-60"
+                  >
+                    {savingOwnerInvite
+                      ? 'Guardando...'
+                      : invitacionPendiente
+                        ? 'Actualizar Invitación'
+                        : 'Crear Invitación'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         )}
       </Modal>

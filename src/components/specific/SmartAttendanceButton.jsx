@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useAuthStore } from '../../store/authStore';
+import { toast } from '../../store/uiStore';
 import { db } from '../../config/firebase';
 import { registrarAsistenciaAlumno, obtenerFeriados } from '../../services/turnosService';
 import { calcularEstadoPago } from '../../utils/calendarUtils';
@@ -228,7 +229,7 @@ export default function SmartAttendanceButton() {
     if (res.success) {
       setIsSuccessOpen(true);
     } else {
-      alert(res.error || "Hubo un error al registrar la asistencia.");
+      toast.error(res.error || "Hubo un error al registrar la asistencia.");
     }
   };
 
