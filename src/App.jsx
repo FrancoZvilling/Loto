@@ -61,18 +61,18 @@ function App() {
 
   useEffect(() => {
     if (role === 'platform_owner') {
-      document.title = 'Panel de Plataforma — Pilates SaaS';
+      document.title = 'Panel de Plataforma — LOTO';
     } else if (estudioActual?.nombre) {
       document.title = estudioActual.nombre;
     } else {
-      document.title = 'Pilates Studio';
+      document.title = 'LOTO';
     }
   }, [estudioActual?.nombre, role]);
 
   if (isInitializing) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-gray-50">
-        <div className="w-12 h-12 border-4 border-gray-200 border-t-primary-asistencia rounded-full animate-spin mb-4"></div>
+        <div className="w-12 h-12 border-4 border-gray-200 border-t-[#3B4ED8] rounded-full animate-spin mb-4"></div>
         <p className="text-gray-500 font-medium animate-pulse">Conectando...</p>
       </div>
     );

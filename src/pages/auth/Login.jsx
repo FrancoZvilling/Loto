@@ -117,21 +117,21 @@ export default function Login() {
     }
   };
 
-  const tituloMarca = estudioPublico?.nombre || 'Pilates Studio';
+  const tituloMarca = estudioPublico?.nombre || 'LOTO';
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col justify-center px-5 font-sans py-10">
       
       {/* Branding */}
       <div className="text-center mb-8">
-        <div className="w-56 h-56 mx-auto mb-4">
+        <div className="w-56 h-44 mx-auto mb-3">
           <img 
             src="/logo.webp" 
             alt={`${tituloMarca} Logo`}
             className="w-full h-full object-contain drop-shadow-xl"
           />
         </div>
-        <h1 className="text-4xl sm:text-5xl font-black tracking-tight font-serif text-transparent bg-clip-text bg-gradient-to-r from-pink-500 to-rose-400">
+        <h1 className="text-4xl sm:text-5xl font-black tracking-wide font-serif text-transparent bg-clip-text bg-gradient-to-r from-[#24338F] via-[#3B4ED8] to-[#5366D6]">
           {tituloMarca}
         </h1>
         {slug && estudioPublico && !estudioPublico.activo && (

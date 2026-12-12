@@ -20,8 +20,8 @@ messaging.onBackgroundMessage((payload) => {
   const notificationTitle = payload.data.title;
   const notificationOptions = {
     body: payload.data.body,
-    icon: '/logo.webp',
-    badge: '/logo.webp',
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
     data: payload.data
   };
 

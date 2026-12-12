@@ -307,6 +307,8 @@ service cloud.firestore {
           resource.data.rol == 'alumno' &&
           request.resource.data.rol == 'alumno' &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'nombre',
+            'telefono',
             'historial_asistencias',
             'clases_restantes',
             'turnos_fijos',
@@ -316,6 +318,14 @@ service cloud.firestore {
             'feriados_sin_descuento',
             'clases_canceladas'
           ]) &&
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['nombre']) ||
+            (request.resource.data.nombre is string && request.resource.data.nombre.size() >= 2)
+          ) &&
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['telefono']) ||
+            request.resource.data.telefono is string
+          ) &&
           (
             !request.resource.data.diff(resource.data).affectedKeys().hasAny(['clases_restantes']) ||
             (request.resource.data.clases_restantes is number && request.resource.data.clases_restantes >= 0)

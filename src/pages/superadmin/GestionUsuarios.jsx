@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Users, Search, ShieldAlert, MoreVertical, Mail, Phone, UserPlus, Archive, RefreshCcw, Check, LogOut, Bell, XCircle, Trash2, Calendar, AlertCircle, Settings } from 'lucide-react';
+import { Users, Search, ShieldAlert, MoreVertical, Mail, Phone, UserPlus, Archive, RefreshCcw, Check, LogOut, Bell, XCircle, Trash2, Calendar, AlertCircle, Settings, Pencil } from 'lucide-react';
 import { db } from '../../config/firebase';
-import { archivarUsuario, reactivarUsuario } from '../../services/authService';
+import { archivarUsuario, reactivarUsuario, eliminarPreRegistro } from '../../services/authService';
 import { crearPreRegistro } from '../../services/turnosService';
 import { borrarNotificacion, borrarTodasLasNotificaciones, suscribirNotificacionesUsuario } from '../../services/notificacionesService';
 import Modal from '../../components/common/Modal';
@@ -10,6 +10,7 @@ import Modal from '../../components/common/Modal';
 import { useAdminStore } from '../../store/adminStore';
 import { useAuthStore } from '../../store/authStore';
 import ModificarHorariosModal from '../../components/admin/ModificarHorariosModal';
+import EditarDatosUsuarioModal from '../../components/admin/EditarDatosUsuarioModal';
 
 export default function GestionUsuarios() {
   const location = useLocation();
@@ -22,6 +23,7 @@ export default function GestionUsuarios() {
 
   const [isModificarHorariosOpen, setIsModificarHorariosOpen] = useState(false);
   const [alumnoEditandoHorarios, setAlumnoEditandoHorarios] = useState(null);
+  const [usuarioEditandoDatos, setUsuarioEditandoDatos] = useState(null);
 
   useEffect(() => {
     if (location.state?.tab) {
@@ -105,6 +107,17 @@ export default function GestionUsuarios() {
       const res = await reactivarUsuario(db, estudioId, usuario.id, usuario.isPreRegistro);
       if (!res.success) {
         alert("Error al reactivar: " + res.error);
+      }
+    }
+  };
+
+  const handleEliminarPreRegistro = async (usuario) => {
+    if (!usuario?.isPreRegistro) return;
+    if (window.confirm(`¿Eliminar definitivamente la invitación de ${usuario.nombre} (${usuario.email})? Se liberará el email y sus horarios asignados.`)) {
+      setMenuAbiertoId(null);
+      const res = await eliminarPreRegistro(db, estudioId, usuario.id);
+      if (!res.success) {
+        alert("Error al eliminar la invitación: " + res.error);
       }
     }
   };
@@ -336,10 +349,10 @@ export default function GestionUsuarios() {
             const isInactive = usuario.estado === 'inactivo';
 
             return (
-              <div key={usuario.id} className={`bg-white p-4 rounded-2xl shadow-sm border ${isStaff ? 'border-primary-pagos border-opacity-30' : 'border-gray-100'} relative overflow-hidden transition-all hover:shadow-md`}>
+              <div key={usuario.id} className={`bg-white p-4 rounded-2xl shadow-sm border ${isStaff ? 'border-primary-pagos border-opacity-30' : 'border-gray-100'} relative ${menuAbiertoId === usuario.id ? 'z-30' : ''} transition-all hover:shadow-md`}>
                 
                 {/* Borde izquierdo decorativo para staff */}
-                {isStaff && <div className="absolute left-0 top-0 bottom-0 w-1.5 bg-primary-pagos"></div>}
+                {isStaff && <div className="absolute left-0 top-0 bottom-0 w-1.5 bg-primary-pagos rounded-l-2xl"></div>}
 
                 <div className="flex items-start justify-between">
                 <div className="flex items-center space-x-4">
@@ -392,7 +405,7 @@ export default function GestionUsuarios() {
                   </div>
                 </div>
 
-                {usuario.rol !== 'superadmin' && (
+                {(usuario.rol !== 'superadmin' || !usuario.isPreRegistro) && (
                 <div className="relative">
                   <button 
                     onClick={() => setMenuAbiertoId(menuAbiertoId === usuario.id ? null : usuario.id)}
@@ -403,17 +416,49 @@ export default function GestionUsuarios() {
 
                   {/* Dropdown Menu */}
                   {menuAbiertoId === usuario.id && (
-                    <div className="absolute right-0 top-full mt-1 w-48 bg-white rounded-xl shadow-lg border border-gray-100 z-10 py-1 overflow-hidden">
-                      {isInactive ? (
-                        <button 
-                          onClick={() => handleReactivar(usuario)}
-                          className="w-full text-left px-4 py-3 text-sm font-semibold text-green-600 hover:bg-green-50 flex items-center transition-colors"
+                    <div className="absolute right-0 top-full mt-1 w-52 bg-white rounded-xl shadow-lg border border-gray-100 z-30 py-1 overflow-hidden">
+                      {usuario.rol === 'superadmin' ? (
+                        <button
+                          onClick={() => {
+                            setUsuarioEditandoDatos(usuario);
+                            setMenuAbiertoId(null);
+                          }}
+                          className="w-full text-left px-4 py-3 text-sm font-semibold text-gray-700 hover:bg-gray-50 flex items-center transition-colors"
                         >
-                          <RefreshCcw size={16} className="mr-2" />
-                          Reactivar Usuario
+                          <Pencil size={16} className="mr-2 text-primary-pagos" />
+                          Editar datos
                         </button>
+                      ) : isInactive ? (
+                        <>
+                          <button 
+                            onClick={() => handleReactivar(usuario)}
+                            className="w-full text-left px-4 py-3 text-sm font-semibold text-green-600 hover:bg-green-50 flex items-center transition-colors"
+                          >
+                            <RefreshCcw size={16} className="mr-2" />
+                            Reactivar Usuario
+                          </button>
+                          {usuario.isPreRegistro && (
+                            <button
+                              onClick={() => handleEliminarPreRegistro(usuario)}
+                              className="w-full text-left px-4 py-3 text-sm font-semibold text-red-600 hover:bg-red-50 flex items-center transition-colors border-t border-gray-50"
+                            >
+                              <Trash2 size={16} className="mr-2" />
+                              Eliminar invitación
+                            </button>
+                          )}
+                        </>
                       ) : (
                         <>
+                          <button
+                            onClick={() => {
+                              setUsuarioEditandoDatos(usuario);
+                              setMenuAbiertoId(null);
+                            }}
+                            className="w-full text-left px-4 py-3 text-sm font-semibold text-gray-700 hover:bg-gray-50 flex items-center transition-colors border-b border-gray-50"
+                          >
+                            <Pencil size={16} className="mr-2 text-primary-pagos" />
+                            Editar datos
+                          </button>
                           {usuario.rol === 'alumno' && (
                             <button 
                               onClick={() => {
@@ -425,6 +470,15 @@ export default function GestionUsuarios() {
                             >
                               <Calendar size={16} className="mr-2 text-primary-turnos" />
                               Modificar horarios
+                            </button>
+                          )}
+                          {usuario.isPreRegistro && (
+                            <button
+                              onClick={() => handleEliminarPreRegistro(usuario)}
+                              className="w-full text-left px-4 py-3 text-sm font-semibold text-red-600 hover:bg-red-50 flex items-center transition-colors border-b border-gray-50"
+                            >
+                              <Trash2 size={16} className="mr-2" />
+                              Eliminar invitación
                             </button>
                           )}
                           <button 
@@ -450,7 +504,7 @@ export default function GestionUsuarios() {
                 </div>
                 <div className="flex items-center text-gray-500 text-xs font-medium">
                   <Phone size={14} className="mr-2 opacity-70" />
-                  {usuario.telefono}
+                  {usuario.telefono || 'Sin teléfono'}
                 </div>
               </div>
             </div>
@@ -557,6 +611,13 @@ export default function GestionUsuarios() {
         isOpen={isModificarHorariosOpen}
         onClose={() => setIsModificarHorariosOpen(false)}
         alumno={alumnoEditandoHorarios}
+      />
+
+      {/* Modal: Editar Datos Básicos */}
+      <EditarDatosUsuarioModal
+        isOpen={Boolean(usuarioEditandoDatos)}
+        onClose={() => setUsuarioEditandoDatos(null)}
+        usuario={usuarioEditandoDatos}
       />
 
     </div>

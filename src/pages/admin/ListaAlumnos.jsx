@@ -1,16 +1,19 @@
 import { useState } from 'react';
-import { Users, Search, Calendar, LogOut, Archive } from 'lucide-react';
+import { Users, Search, Calendar, LogOut, Archive, Pencil, Trash2 } from 'lucide-react';
 import { useAdminStore } from '../../store/adminStore';
 import { useAuthStore } from '../../store/authStore';
 import { db } from '../../config/firebase';
-import { archivarUsuario } from '../../services/authService';
+import { archivarUsuario, eliminarPreRegistro } from '../../services/authService';
 import ModificarHorariosModal from '../../components/admin/ModificarHorariosModal';
+import EditarDatosUsuarioModal from '../../components/admin/EditarDatosUsuarioModal';
 
 export default function ListaAlumnos() {
   const [searchTerm, setSearchTerm] = useState('');
   const [isModificarHorariosOpen, setIsModificarHorariosOpen] = useState(false);
   const [alumnoEditandoHorarios, setAlumnoEditandoHorarios] = useState(null);
+  const [alumnoEditandoDatos, setAlumnoEditandoDatos] = useState(null);
   const [isArchivingId, setIsArchivingId] = useState(null);
+  const [isDeletingId, setIsDeletingId] = useState(null);
 
   const { usuarios, preRegistros } = useAdminStore();
   const { logout, estudioId } = useAuthStore();
@@ -32,6 +35,27 @@ export default function ListaAlumnos() {
       alert("Ocurrió un error inesperado al archivar al alumno.");
     } finally {
       setIsArchivingId(null);
+    }
+  };
+
+  const handleEliminarPreRegistro = async (usuario) => {
+    if (!usuario?.isPreRegistro) return;
+    const confirmacion = window.confirm(
+      `¿Eliminar definitivamente la invitación de ${usuario.nombre} (${usuario.email})? Se liberará el email y sus horarios asignados.`
+    );
+    if (!confirmacion) return;
+
+    try {
+      setIsDeletingId(usuario.id);
+      const res = await eliminarPreRegistro(db, estudioId, usuario.id);
+      if (!res.success) {
+        alert("Error al eliminar la invitación: " + res.error);
+      }
+    } catch (error) {
+      console.error("Error al eliminar pre-registro:", error);
+      alert("Ocurrió un error inesperado al eliminar la invitación.");
+    } finally {
+      setIsDeletingId(null);
     }
   };
   
@@ -120,7 +144,12 @@ export default function ListaAlumnos() {
                   <div className="flex-1 min-w-0">
                     <h3 className="font-bold text-gray-800 text-lg truncate flex items-center gap-2">
                       {usuario.nombre} {usuario.apellido || ''}
-                      {isUsuarioNuevo(usuario) && (
+                      {usuario.isPreRegistro && (
+                        <span className="bg-orange-100 text-orange-600 text-[10px] uppercase tracking-wider font-black px-2 py-0.5 rounded-md">
+                          INVITADO
+                        </span>
+                      )}
+                      {isUsuarioNuevo(usuario) && !usuario.isPreRegistro && (
                         <span className="bg-amber-100 text-amber-700 text-[10px] uppercase tracking-wider font-black px-2 py-0.5 rounded-md">
                           NUEVO
                         </span>
@@ -137,20 +166,40 @@ export default function ListaAlumnos() {
                       setAlumnoEditandoHorarios(usuario);
                       setIsModificarHorariosOpen(true);
                     }}
-                    className="flex-1 bg-gray-50 hover:bg-gray-100 text-gray-700 py-2.5 rounded-xl font-bold text-sm transition-colors flex items-center justify-center gap-2 border border-gray-200"
+                    className="flex-1 bg-gray-50 hover:bg-gray-100 text-gray-700 py-2.5 rounded-xl font-bold text-sm transition-colors flex items-center justify-center gap-1.5 border border-gray-200"
                   >
                     <Calendar size={16} />
-                    Modificar Horarios
+                    Horarios
                   </button>
                   <button
-                    onClick={() => handleArchivar(usuario)}
-                    disabled={isArchivingId === usuario.id}
-                    className="px-4 bg-red-50 hover:bg-red-100 text-red-600 py-2.5 rounded-xl font-bold text-sm transition-colors flex items-center justify-center gap-1.5 border border-red-100 disabled:opacity-50 active:scale-95 shrink-0"
-                    title="Archivar alumno"
+                    onClick={() => setAlumnoEditandoDatos(usuario)}
+                    className="px-3.5 bg-gray-50 hover:bg-gray-100 text-gray-700 py-2.5 rounded-xl font-bold text-sm transition-colors flex items-center justify-center gap-1.5 border border-gray-200 active:scale-95 shrink-0"
+                    title="Editar nombre y teléfono"
                   >
-                    <Archive size={16} />
-                    <span>{isArchivingId === usuario.id ? 'Archivando...' : 'Archivar'}</span>
+                    <Pencil size={15} />
+                    <span>Editar</span>
                   </button>
+                  {usuario.isPreRegistro ? (
+                    <button
+                      onClick={() => handleEliminarPreRegistro(usuario)}
+                      disabled={isDeletingId === usuario.id}
+                      className="px-3.5 bg-red-50 hover:bg-red-100 text-red-600 py-2.5 rounded-xl font-bold text-sm transition-colors flex items-center justify-center gap-1.5 border border-red-100 disabled:opacity-50 active:scale-95 shrink-0"
+                      title="Eliminar invitación pendiente"
+                    >
+                      <Trash2 size={15} />
+                      <span>{isDeletingId === usuario.id ? 'Eliminando...' : 'Eliminar'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => handleArchivar(usuario)}
+                      disabled={isArchivingId === usuario.id}
+                      className="px-3.5 bg-red-50 hover:bg-red-100 text-red-600 py-2.5 rounded-xl font-bold text-sm transition-colors flex items-center justify-center gap-1.5 border border-red-100 disabled:opacity-50 active:scale-95 shrink-0"
+                      title="Archivar alumno"
+                    >
+                      <Archive size={15} />
+                      <span>{isArchivingId === usuario.id ? 'Archivando...' : 'Archivar'}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             ))
@@ -168,6 +217,12 @@ export default function ListaAlumnos() {
           alumno={alumnoEditandoHorarios}
         />
       )}
+
+      <EditarDatosUsuarioModal
+        isOpen={Boolean(alumnoEditandoDatos)}
+        onClose={() => setAlumnoEditandoDatos(null)}
+        usuario={alumnoEditandoDatos}
+      />
     </div>
   );
 }

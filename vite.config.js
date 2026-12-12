@@ -7,22 +7,33 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'mask-icon.svg'],
+      includeAssets: ['favicon.ico', 'favicon.png', 'apple-touch-icon.png', 'logo.webp'],
       manifest: {
-        name: 'Pilates Studio',
-        short_name: 'Pilates Studio',
-        description: 'Gestión de turnos y pagos para estudios de Pilates',
+        name: 'LOTO',
+        short_name: 'LOTO',
+        description: 'LOTO — Gestión de turnos y pagos para estudios de Pilates',
+        lang: 'es',
         theme_color: '#ffffff',
+        background_color: '#ffffff',
+        display: 'standalone',
         icons: [
           {
-            src: 'logo.webp',
+            src: 'pwa-192x192.png',
             sizes: '192x192',
-            type: 'image/webp'
+            type: 'image/png',
+            purpose: 'any'
           },
           {
-            src: 'logo.webp',
+            src: 'pwa-512x512.png',
             sizes: '512x512',
-            type: 'image/webp'
+            type: 'image/png',
+            purpose: 'any'
+          },
+          {
+            src: 'pwa-maskable-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable'
           }
         ]
       }

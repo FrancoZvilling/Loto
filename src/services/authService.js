@@ -11,7 +11,7 @@ import {
   sendPasswordResetEmail,
   updateProfile
 } from 'firebase/auth';
-import { doc, getDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, updateDoc, deleteDoc, writeBatch } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { crearNotificacion } from './notificacionesService';
 import { isValidEstudioId, normalizarEstudio } from './estudioService';
@@ -540,6 +540,52 @@ export const reactivarUsuario = async (dbInstance, estudioId, uid, isPreRegistro
     return { success: true };
   } catch (error) {
     console.error('Error reactivando usuario:', error);
+    return { success: false, error: error.message };
+  }
+};
+
+/**
+ * Actualiza datos básicos (nombre y teléfono) de un usuario o pre-registro dentro del estudio.
+ */
+export const actualizarDatosUsuario = async (dbInstance, estudioId, uid, datos, isPreRegistro = false) => {
+  if (!isValidEstudioId(estudioId) || !uid) {
+    return { success: false, error: 'ID de estudio o usuario inválido.' };
+  }
+  const nombreLimpio = String(datos?.nombre || '').trim();
+  const telefonoLimpio = String(datos?.telefono || '').trim();
+
+  if (nombreLimpio.length < 2) {
+    return { success: false, error: 'El nombre debe tener al menos 2 caracteres.' };
+  }
+
+  const colName = isPreRegistro ? 'pre_registros' : 'usuarios';
+  const ref = doc(dbInstance, 'estudios', estudioId, colName, uid);
+  try {
+    await updateDoc(ref, {
+      nombre: nombreLimpio,
+      telefono: telefonoLimpio
+    });
+    return { success: true };
+  } catch (error) {
+    console.error('Error actualizando datos de usuario:', error);
+    return { success: false, error: error.message };
+  }
+};
+
+/**
+ * Elimina definitivamente un pre-registro (invitación pendiente antes de que el usuario cree su cuenta).
+ * Libera inmediatamente el email y los horarios fijos ocupados.
+ */
+export const eliminarPreRegistro = async (dbInstance, estudioId, emailId) => {
+  if (!isValidEstudioId(estudioId) || !emailId) {
+    return { success: false, error: 'ID de estudio o pre-registro inválido.' };
+  }
+  const ref = doc(dbInstance, 'estudios', estudioId, 'pre_registros', emailId);
+  try {
+    await deleteDoc(ref);
+    return { success: true };
+  } catch (error) {
+    console.error('Error eliminando pre-registro:', error);
     return { success: false, error: error.message };
   }
 };

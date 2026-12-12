@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Download, X, Share, PlusSquare } from 'lucide-react';
+import { X, Share, PlusSquare } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 
 export default function PWAInstallPrompt() {
@@ -81,11 +81,11 @@ export default function PWAInstallPrompt() {
       </button>
 
       <div className="flex items-center mb-4">
-        <div className="bg-blue-100 p-3 rounded-xl text-blue-600 mr-4 shadow-sm">
-          <Download size={24} />
+        <div className="w-12 h-12 bg-white border border-gray-100 p-1.5 rounded-xl mr-4 shadow-sm shrink-0 flex items-center justify-center">
+          <img src="/pwa-192x192.png" alt="LOTO" className="w-full h-full object-contain" />
         </div>
         <div>
-          <h3 className="font-bold text-gray-800 text-base leading-tight mb-1">Instalá la App Oficial</h3>
+          <h3 className="font-bold text-gray-800 text-base leading-tight mb-1">Instalá LOTO</h3>
           <p className="text-xs text-gray-500">Más rápida, no gasta memoria y es más cómoda.</p>
         </div>
       </div>
