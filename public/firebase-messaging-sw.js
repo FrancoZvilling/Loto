@@ -20,8 +20,8 @@ messaging.onBackgroundMessage((payload) => {
   const notificationTitle = payload?.data?.title || 'LOTO';
   const notificationOptions = {
     body: payload?.data?.body || 'Tenés una nueva notificación.',
-    icon: '/pwa-192x192.png',
-    badge: '/pwa-192x192.png',
+    icon: '/notification-icon.png',
+    badge: '/notification-badge.png',
     data: payload?.data || {}
   };
 

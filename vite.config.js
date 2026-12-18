@@ -7,7 +7,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.ico', 'favicon.png', 'apple-touch-icon.png', 'logo.webp'],
+      includeAssets: ['favicon.ico', 'favicon.png', 'apple-touch-icon.png', 'logo.webp', 'notification-icon.png', 'notification-badge.png'],
       manifest: {
         name: 'LOTO',
         short_name: 'LOTO',
