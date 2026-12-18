@@ -4,7 +4,9 @@ import { useAuthStore } from '../../store/authStore';
 import { toast } from '../../store/uiStore';
 
 export default function PWAInstallPrompt() {
-  const [deferredPrompt, setDeferredPrompt] = useState(null);
+  const [deferredPrompt, setDeferredPrompt] = useState(
+    () => (typeof window !== 'undefined' ? window.__deferredPWAInstallPrompt || null : null)
+  );
   const [showPrompt, setShowPrompt] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);
@@ -33,31 +35,57 @@ export default function PWAInstallPrompt() {
     const isIosDevice = /iphone|ipad|ipod/.test(userAgent);
     setIsIOS(isIosDevice);
 
-    if (isMobileDevice && !hasDismissed) {
-      // Mostrar siempre el banner después de 1 segundo para dar tiempo a renderizar el login
-      setTimeout(() => setShowPrompt(true), 1000);
+    if (window.__deferredPWAInstallPrompt) {
+      setDeferredPrompt(window.__deferredPWAInstallPrompt);
     }
 
-    // Guardar el evento si el navegador nos permite forzar la instalación
+    let timerId = null;
+    if (isMobileDevice && !hasDismissed) {
+      // Mostrar siempre el banner después de 1 segundo para dar tiempo a renderizar el login
+      timerId = setTimeout(() => setShowPrompt(true), 1000);
+    }
+
+    // Sincronizar con el listener global de index.html y con eventos tardíos
+    const handleInstallAvailable = () => {
+      if (window.__deferredPWAInstallPrompt) {
+        setDeferredPrompt(window.__deferredPWAInstallPrompt);
+      }
+    };
+
     const handleBeforeInstallPrompt = (e) => {
       e.preventDefault();
+      window.__deferredPWAInstallPrompt = e;
       setDeferredPrompt(e);
     };
 
+    const handleAppInstalled = () => {
+      window.__deferredPWAInstallPrompt = null;
+      setDeferredPrompt(null);
+      setShowPrompt(false);
+      setIsStandalone(true);
+    };
+
+    window.addEventListener('pwa-install-available', handleInstallAvailable);
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('appinstalled', handleAppInstalled);
 
     return () => {
+      if (timerId) clearTimeout(timerId);
+      window.removeEventListener('pwa-install-available', handleInstallAvailable);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      window.removeEventListener('appinstalled', handleAppInstalled);
     };
   }, []);
 
   const handleInstallClick = async () => {
-    if (deferredPrompt) {
-      deferredPrompt.prompt();
-      const { outcome } = await deferredPrompt.userChoice;
+    const promptEvent = deferredPrompt || window.__deferredPWAInstallPrompt;
+    if (promptEvent) {
+      promptEvent.prompt();
+      const { outcome } = await promptEvent.userChoice;
       if (outcome === 'accepted') {
         setShowPrompt(false);
       }
+      window.__deferredPWAInstallPrompt = null;
       setDeferredPrompt(null);
     } else {
       // Si el navegador no dio el prompt automático, le damos instrucciones a mano para Android
