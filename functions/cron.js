@@ -395,6 +395,9 @@ exports.hourlyAbsenceSweep = onSchedule({
           const ultimoPagoMs = typeof usuario.ultimo_pago_timestamp === 'number' && Number.isFinite(usuario.ultimo_pago_timestamp)
             ? usuario.ultimo_pago_timestamp
             : null;
+          const ultimoAjusteMs = typeof usuario.ultimo_ajuste_timestamp === 'number' && Number.isFinite(usuario.ultimo_ajuste_timestamp)
+            ? usuario.ultimo_ajuste_timestamp
+            : null;
 
           let limiteInferiorMs = null;
           if (tieneFechaRegistroValida) {
@@ -402,6 +405,9 @@ exports.hourlyAbsenceSweep = onSchedule({
           }
           if (ultimoPagoMs !== null) {
             limiteInferiorMs = limiteInferiorMs === null ? ultimoPagoMs : Math.max(limiteInferiorMs, ultimoPagoMs);
+          }
+          if (ultimoAjusteMs !== null) {
+            limiteInferiorMs = limiteInferiorMs === null ? ultimoAjusteMs : Math.max(limiteInferiorMs, ultimoAjusteMs);
           }
 
           let clasesRestantes = usuario.clases_restantes ?? 0;

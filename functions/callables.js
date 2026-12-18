@@ -1,6 +1,7 @@
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { getFirestore } = require('firebase-admin/firestore');
 const { getAuth } = require('firebase-admin/auth');
+const { isValidWasenderUrl } = require('./wasender');
 
 const ALLOWED_PRICE_KEYS = ['plan_4_clases', 'plan_8_clases', 'plan_12_clases'];
 const ALLOWED_DAYS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
@@ -434,8 +435,9 @@ exports.completarRegistro = onCall(CALLABLE_OPTS, async (request) => {
     });
     tx.delete(preRegistroRef);
 
+    let notifRef = null;
     if (rolAsignado === 'alumno') {
-      const notifRef = estudioRef.collection('notificaciones').doc();
+      notifRef = estudioRef.collection('notificaciones').doc();
       tx.set(notifRef, {
         usuarioId: 'admin',
         tipo: 'nuevo_alumno',
@@ -446,14 +448,36 @@ exports.completarRegistro = onCall(CALLABLE_OPTS, async (request) => {
       });
     }
 
-    return { rol: rolAsignado, nombre: nombreFinal };
+    return {
+      rol: rolAsignado,
+      nombre: nombreFinal,
+      preDataSnapshot: { ...preData },
+      notifRef
+    };
   });
 
-  // 4. Asignar Custom Claims { estudioId, rol }
-  await auth.setCustomUserClaims(uid, {
-    estudioId,
-    rol: migrated.rol
-  });
+  // 4. Asignar Custom Claims { estudioId, rol } con compensación atómica si falla Auth IAM
+  try {
+    await auth.setCustomUserClaims(uid, {
+      estudioId,
+      rol: migrated.rol
+    });
+  } catch (claimsErr) {
+    console.error(`[completarRegistro] Error asignando Custom Claims para uid=${uid}. Revirtiendo Firestore...`, claimsErr);
+    try {
+      const rollbackBatch = db.batch();
+      rollbackBatch.delete(userRef);
+      rollbackBatch.delete(dirRef);
+      rollbackBatch.set(preRegistroRef, migrated.preDataSnapshot);
+      if (migrated.notifRef) {
+        rollbackBatch.delete(migrated.notifRef);
+      }
+      await rollbackBatch.commit();
+    } catch (rollbackErr) {
+      console.error(`[completarRegistro] Error revirtiendo Firestore para uid=${uid}:`, rollbackErr);
+    }
+    throw claimsErr;
+  }
 
   return {
     success: true,
@@ -481,15 +505,15 @@ exports.guardarSecretosEstudio = onCall(CALLABLE_OPTS, async (request) => {
     throw new HttpsError('invalid-argument', 'estudioId inválido.');
   }
 
+  const estudioRef = db.collection('estudios').doc(estudioId);
+  const estudioSnap = await estudioRef.get();
   const isOwner = await isCallerPlatformOwner(db, request.auth);
+
   if (!isOwner) {
-    const estudioSnap = await db.collection('estudios').doc(estudioId).get();
     if (!estudioSnap.exists || estudioSnap.data()?.activo !== true) {
       throw new HttpsError('permission-denied', 'El estudio no está activo.');
     }
-    const userSnap = await db
-      .collection('estudios')
-      .doc(estudioId)
+    const userSnap = await estudioRef
       .collection('usuarios')
       .doc(request.auth.uid)
       .get();
@@ -501,6 +525,8 @@ exports.guardarSecretosEstudio = onCall(CALLABLE_OPTS, async (request) => {
     ) {
       throw new HttpsError('permission-denied', 'Solo el superadmin del estudio o el dueño de la plataforma puede configurar integraciones.');
     }
+  } else if (!estudioSnap.exists) {
+    throw new HttpsError('not-found', 'Estudio no encontrado.');
   }
 
   const secretPayload = {
@@ -511,16 +537,29 @@ exports.guardarSecretosEstudio = onCall(CALLABLE_OPTS, async (request) => {
   if (typeof data.wasender_api_key === 'string') {
     secretPayload.wasender_api_key = data.wasender_api_key.trim();
   }
-  if (typeof data.wasender_api_url === 'string' && data.wasender_api_url.trim()) {
-    secretPayload.wasender_api_url = data.wasender_api_url.trim();
+  if (data.wasender_api_url !== undefined) {
+    if (typeof data.wasender_api_url !== 'string') {
+      throw new HttpsError('invalid-argument', 'wasender_api_url debe ser una URL válida.');
+    }
+    const urlLimpia = data.wasender_api_url.trim();
+    if (urlLimpia) {
+      if (!isValidWasenderUrl(urlLimpia)) {
+        throw new HttpsError(
+          'invalid-argument',
+          'URL de WasenderAPI inválida: debe usar https:// y pertenecer al dominio oficial wasenderapi.com.'
+        );
+      }
+      secretPayload.wasender_api_url = urlLimpia;
+    }
   }
 
-  const estudioRef = db.collection('estudios').doc(estudioId);
-  await estudioRef.collection('secretos').doc('integraciones').set(secretPayload, { merge: true });
+  const batch = db.batch();
+  batch.set(estudioRef.collection('secretos').doc('integraciones'), secretPayload, { merge: true });
 
   if (typeof data.whatsapp_habilitado === 'boolean') {
-    await estudioRef.update({ whatsapp_habilitado: data.whatsapp_habilitado });
+    batch.update(estudioRef, { whatsapp_habilitado: data.whatsapp_habilitado });
   }
 
+  await batch.commit();
   return { success: true };
 });

@@ -6,6 +6,26 @@
  */
 
 const DEFAULT_WASENDER_URL = 'https://www.wasenderapi.com/api/send-message';
+const ALLOWED_WASENDER_HOSTS = new Set(['www.wasenderapi.com', 'wasenderapi.com']);
+
+/**
+ * Valida que la URL de WasenderAPI use exclusivamente HTTPS y pertenezca al dominio oficial
+ * (previene ataques SSRF hacia endpoints internos de GCP o hosts arbitrarios).
+ */
+function isValidWasenderUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    if (!ALLOWED_WASENDER_HOSTS.has(parsed.hostname.toLowerCase())) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function sanitizeArgentinePhone(raw) {
   if (!raw || typeof raw !== 'string') return null;
@@ -79,7 +99,12 @@ async function getStudioWhatsAppCredentials(db, estudioId, estudioData) {
         apiKey = secretData.wasender_api_key.trim();
       }
       if (typeof secretData.wasender_api_url === 'string' && secretData.wasender_api_url.trim()) {
-        apiUrl = secretData.wasender_api_url.trim();
+        const candidateUrl = secretData.wasender_api_url.trim();
+        if (isValidWasenderUrl(candidateUrl)) {
+          apiUrl = candidateUrl;
+        } else {
+          console.warn(`[Wasender] URL de integración rechazada por seguridad en estudio ${estudioId}. Usando URL por defecto.`);
+        }
       }
     }
   } catch (err) {
@@ -120,6 +145,10 @@ async function sendWhatsAppMessage(rawPhone, text, credentials = {}) {
   if (!apiKey) {
     return { success: false, skipped: true, error: 'Falta clave de API de WhatsApp' };
   }
+  if (!isValidWasenderUrl(apiUrl)) {
+    console.error(`[Wasender] Intento bloqueado de envío a URL no permitida: "${apiUrl}"`);
+    return { success: false, error: 'URL de WasenderAPI no permitida' };
+  }
 
   try {
     const response = await fetch(apiUrl, {
@@ -152,6 +181,7 @@ async function sendWhatsAppMessage(rawPhone, text, credentials = {}) {
 }
 
 module.exports = {
+  isValidWasenderUrl,
   sanitizeArgentinePhone,
   getStudioWhatsAppCredentials,
   sendWhatsAppMessage

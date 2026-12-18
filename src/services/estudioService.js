@@ -254,6 +254,14 @@ export const actualizarConfigEstudio = async (db, estudioId, cambios) => {
 
   try {
     const estudioRef = doc(db, 'estudios', estudioId);
+    if (updatePayload.precios) {
+      const estudioSnap = await getDoc(estudioRef);
+      const preciosExistentes = estudioSnap.exists() ? (estudioSnap.data()?.precios || {}) : {};
+      updatePayload.precios = {
+        ...preciosExistentes,
+        ...updatePayload.precios
+      };
+    }
     await updateDoc(estudioRef, updatePayload);
     return { success: true };
   } catch (error) {

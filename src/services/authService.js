@@ -119,26 +119,33 @@ export const cargarPerfilEstudio = async (firestoreDb, uid, estudioId) => {
     return { valid: false, reason: 'missing-tenant' };
   }
 
-  const estudioSnap = await getDoc(doc(firestoreDb, 'estudios', estudioId));
-  if (!estudioSnap.exists()) {
-    return { valid: false, reason: 'studio-not-found' };
-  }
-  const estudioActual = normalizarEstudio(estudioSnap.id, estudioSnap.data());
-  if (!estudioActual.activo) {
-    return { valid: false, reason: 'studio-inactive', estudioActual };
-  }
+  try {
+    const estudioSnap = await getDoc(doc(firestoreDb, 'estudios', estudioId));
+    if (!estudioSnap.exists()) {
+      return { valid: false, reason: 'studio-not-found' };
+    }
+    const estudioActual = normalizarEstudio(estudioSnap.id, estudioSnap.data());
+    if (!estudioActual.activo) {
+      return { valid: false, reason: 'studio-inactive', estudioActual };
+    }
 
-  const userSnap = await getDoc(doc(firestoreDb, 'estudios', estudioId, 'usuarios', uid));
-  if (!userSnap.exists()) {
-    return { valid: false, reason: 'user-not-found', estudioActual };
-  }
+    const userSnap = await getDoc(doc(firestoreDb, 'estudios', estudioId, 'usuarios', uid));
+    if (!userSnap.exists()) {
+      return { valid: false, reason: 'user-not-found', estudioActual };
+    }
 
-  const userData = userSnap.data();
-  if (userData.estado === 'inactivo') {
-    return { valid: false, reason: 'user-inactive', estudioActual, userData };
-  }
+    const userData = userSnap.data();
+    if (userData.estado === 'inactivo') {
+      return { valid: false, reason: 'user-inactive', estudioActual, userData };
+    }
 
-  return { valid: true, estudioActual, userData };
+    return { valid: true, estudioActual, userData };
+  } catch (error) {
+    if (error?.code === 'permission-denied') {
+      return { valid: false, reason: 'access-revoked' };
+    }
+    throw error;
+  }
 };
 
 /**
@@ -381,6 +388,10 @@ export const loginWithEmail = async (email, password, rememberMe, options = {}) 
         await signOut(auth);
         throw new Error('Esta cuenta ha sido desactivada por el administrador.');
       }
+      if (perfil.reason === 'access-revoked') {
+        await signOut(auth);
+        throw new Error('Tu cuenta ha sido desactivada o el estudio se encuentra temporalmente suspendido. Comunicate con administración.');
+      }
     }
 
     // Auto-reparación: si pudo autenticarse pero no tiene perfil en Firestore, intentar migrar pre_registro
@@ -408,6 +419,13 @@ export const loginWithEmail = async (email, password, rememberMe, options = {}) 
       throw repairErr;
     }
   } catch (error) {
+    if (error?.code === 'permission-denied') {
+      try {
+        await signOut(auth);
+      } catch {
+        // Ignorar error secundario al cerrar sesión
+      }
+    }
     console.error('Error en login con Email:', error);
     throw error;
   }

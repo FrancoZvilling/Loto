@@ -14,6 +14,9 @@ import {
 } from 'firebase/firestore';
 import { crearNotificacion } from './notificacionesService';
 import { actualizarPreciosEstudio, isValidEstudioId } from './estudioService';
+import { HORARIOS_POR_DIA } from '../utils/calendarUtils';
+
+const EMAIL_BASICO_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 const isValidIsoDate = (fecha) => {
   if (typeof fecha !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return false;
@@ -414,7 +417,8 @@ export const ajustarAbonoAlumno = async (db, estudioId, uid, { vencimiento_pago,
 
       transaction.update(userRef, {
         vencimiento_pago: vencLimpio || null,
-        clases_restantes: clasesNum
+        clases_restantes: clasesNum,
+        ultimo_ajuste_timestamp: Date.now()
       });
     });
     return { success: true };
@@ -810,6 +814,124 @@ export const actualizarNotaPagoAlumno = async (db, estudioId, alumnoId, observac
 };
 
 /**
+ * Valida reglas de negocio para asignación de turnos fijos dentro de un estudio:
+ * estudio activo, plan 4/8/12, cantidad máxima por plan (plan/4), horarios válidos del estudio,
+ * sin duplicados y respetando max_camillas entre alumnos y pre-registros activos.
+ */
+const validarTurnosYCupoEstudio = async (
+  db,
+  estudioId,
+  { plan, turnos_fijos, excluirId = null, exigirAlMenosUno = true }
+) => {
+  if (![4, 8, 12].includes(plan)) {
+    return { valid: false, error: 'Plan inválido. Debe ser 4, 8 o 12 clases.' };
+  }
+  if (!Array.isArray(turnos_fijos)) {
+    return { valid: false, error: 'Lista de turnos fijos inválida.' };
+  }
+  if (exigirAlMenosUno && turnos_fijos.length === 0) {
+    return { valid: false, error: 'Debés seleccionar al menos un horario fijo.' };
+  }
+
+  const maxTurnosPlan = plan / 4;
+  if (turnos_fijos.length > maxTurnosPlan) {
+    return {
+      valid: false,
+      error: `El plan de ${plan} clases permite como máximo ${maxTurnosPlan} turno(s) fijo(s) por semana.`
+    };
+  }
+
+  const estudioSnap = await getDoc(doc(db, 'estudios', estudioId));
+  if (!estudioSnap.exists() || estudioSnap.data()?.activo === false) {
+    return { valid: false, error: 'El estudio se encuentra temporalmente inactivo.' };
+  }
+
+  const estData = estudioSnap.data() || {};
+  const maxCamillas =
+    Number.isInteger(estData.max_camillas) && estData.max_camillas >= 1
+      ? estData.max_camillas
+      : 8;
+  const horariosPorDia =
+    estData.horarios_por_dia && Object.keys(estData.horarios_por_dia).length > 0
+      ? estData.horarios_por_dia
+      : HORARIOS_POR_DIA;
+
+  const normalizados = [];
+  const clavesVistas = new Set();
+
+  for (const t of turnos_fijos) {
+    if (!t || typeof t.dia !== 'string' || typeof t.hora !== 'string') {
+      return { valid: false, error: 'Cada turno fijo debe indicar día y hora válidos.' };
+    }
+    const dia = t.dia.trim();
+    const hora = t.hora.trim();
+    const horasDelDia = horariosPorDia[dia];
+    if (!Array.isArray(horasDelDia) || !horasDelDia.includes(hora)) {
+      return { valid: false, error: `El horario ${dia} ${hora} no está disponible en este estudio.` };
+    }
+    const clave = `${dia}-${hora}`;
+    if (clavesVistas.has(clave)) {
+      return { valid: false, error: `El horario ${dia} ${hora} está duplicado.` };
+    }
+    clavesVistas.add(clave);
+    normalizados.push({ dia, hora });
+  }
+
+  if (normalizados.length === 0) {
+    return { valid: true, turnosNormalizados: [] };
+  }
+
+  // Contar ocupación actual en usuarios activos y pre_registros activos (excluyendo al propio alumno si edita)
+  const [usersSnap, preSnap] = await Promise.all([
+    getDocs(
+      query(
+        collection(db, 'estudios', estudioId, 'usuarios'),
+        where('rol', '==', 'alumno'),
+        where('estado', '==', 'activo')
+      )
+    ),
+    getDocs(collection(db, 'estudios', estudioId, 'pre_registros'))
+  ]);
+
+  const ocupacion = {};
+  const sumarTurnos = (listaTurnos) => {
+    (listaTurnos || []).forEach((tf) => {
+      if (tf?.dia && tf?.hora) {
+        const k = `${tf.dia}-${tf.hora}`;
+        ocupacion[k] = (ocupacion[k] || 0) + 1;
+      }
+    });
+  };
+
+  usersSnap.forEach((d) => {
+    if (excluirId && d.id === excluirId) return;
+    const u = d.data();
+    if (u.estado === 'inactivo') return;
+    sumarTurnos(u.turnos_fijos || u.turnosFijos);
+  });
+
+  preSnap.forEach((d) => {
+    if (excluirId && d.id === excluirId) return;
+    const p = d.data();
+    if (p.estado === 'inactivo') return;
+    if (p.rol && p.rol !== 'alumno') return;
+    sumarTurnos(p.turnos_fijos || p.turnosFijos);
+  });
+
+  for (const t of normalizados) {
+    const k = `${t.dia}-${t.hora}`;
+    if ((ocupacion[k] || 0) >= maxCamillas) {
+      return {
+        valid: false,
+        error: `El horario ${t.dia} ${t.hora} ya alcanzó el cupo máximo de ${maxCamillas} camillas.`
+      };
+    }
+  }
+
+  return { valid: true, turnosNormalizados: normalizados };
+};
+
+/**
  * Actualiza los turnos fijos y plan de un alumno o pre-registro dentro del estudio.
  */
 export const actualizarHorariosAlumno = async (
@@ -821,18 +943,22 @@ export const actualizarHorariosAlumno = async (
   if (!isValidEstudioId(estudioId) || !alumnoId) {
     return { success: false, error: 'Parámetros inválidos.' };
   }
-  if (!Array.isArray(turnos_fijos) || turnos_fijos.length === 0) {
-    return { success: false, error: 'Debés seleccionar al menos un horario fijo.' };
-  }
-  if (![4, 8, 12].includes(plan)) {
-    return { success: false, error: 'Plan inválido.' };
-  }
 
   try {
+    const validacion = await validarTurnosYCupoEstudio(db, estudioId, {
+      plan,
+      turnos_fijos,
+      excluirId: alumnoId,
+      exigirAlMenosUno: true
+    });
+    if (!validacion.valid) {
+      return { success: false, error: validacion.error };
+    }
+
     const coleccion = isPreRegistro ? 'pre_registros' : 'usuarios';
     const userRef = doc(db, 'estudios', estudioId, coleccion, alumnoId);
     await updateDoc(userRef, {
-      turnos_fijos,
+      turnos_fijos: validacion.turnosNormalizados,
       plan
     });
     return { success: true };
@@ -849,32 +975,63 @@ export const crearPreRegistro = async (db, estudioId, datos) => {
   if (!isValidEstudioId(estudioId)) {
     return { success: false, error: 'ID de estudio inválido.' };
   }
-  if (!datos || !datos.nombre || !datos.email) {
+  if (!datos || typeof datos.nombre !== 'string' || !datos.nombre.trim() || typeof datos.email !== 'string' || !datos.email.trim()) {
     return { success: false, error: 'Nombre y email son obligatorios.' };
   }
 
   const emailId = datos.email.trim().toLowerCase();
+  if (!EMAIL_BASICO_REGEX.test(emailId)) {
+    return { success: false, error: 'El formato del email es inválido.' };
+  }
+
   const rol = datos.rol || 'alumno';
   if (!['alumno', 'admin', 'superadmin'].includes(rol)) {
     return { success: false, error: 'Rol de pre-registro inválido.' };
   }
 
-  const docData = {
-    nombre: datos.nombre.trim(),
-    email: emailId,
-    telefono: (datos.telefono || '').trim(),
-    rol,
-    estado: 'activo',
-    fecha_registro: new Date().toISOString()
-  };
-
-  if (rol === 'alumno') {
-    docData.plan = datos.plan || 8;
-    docData.turnos_fijos = Array.isArray(datos.turnos_fijos) ? datos.turnos_fijos : [];
-  }
-
   try {
+    const estudioSnap = await getDoc(doc(db, 'estudios', estudioId));
+    if (!estudioSnap.exists() || estudioSnap.data()?.activo === false) {
+      return { success: false, error: 'El estudio se encuentra temporalmente inactivo.' };
+    }
+
     const preRegistroRef = doc(db, 'estudios', estudioId, 'pre_registros', emailId);
+    const existingPreSnap = await getDoc(preRegistroRef);
+    if (existingPreSnap.exists()) {
+      return { success: false, error: 'Ya existe una invitación pendiente para este email.' };
+    }
+
+    const existingUsersSnap = await getDocs(
+      query(collection(db, 'estudios', estudioId, 'usuarios'), where('email', '==', emailId))
+    );
+    if (!existingUsersSnap.empty) {
+      return { success: false, error: 'Este email ya pertenece a un usuario registrado en el estudio.' };
+    }
+
+    const docData = {
+      nombre: datos.nombre.trim(),
+      email: emailId,
+      telefono: (datos.telefono || '').trim(),
+      rol,
+      estado: 'activo',
+      fecha_registro: new Date().toISOString()
+    };
+
+    if (rol === 'alumno') {
+      const planFinal = datos.plan === undefined ? 8 : datos.plan;
+      const turnosInput = Array.isArray(datos.turnos_fijos) ? datos.turnos_fijos : [];
+      const validacion = await validarTurnosYCupoEstudio(db, estudioId, {
+        plan: planFinal,
+        turnos_fijos: turnosInput,
+        exigirAlMenosUno: false
+      });
+      if (!validacion.valid) {
+        return { success: false, error: validacion.error };
+      }
+      docData.plan = planFinal;
+      docData.turnos_fijos = validacion.turnosNormalizados;
+    }
+
     await setDoc(preRegistroRef, docData);
     return { success: true, emailId };
   } catch (error) {

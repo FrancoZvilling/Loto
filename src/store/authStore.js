@@ -73,6 +73,10 @@ export const useAuthStore = create((set, get) => ({
       },
       (error) => {
         console.error('Error escuchando usuario en tiempo real:', error);
+        if (error?.code === 'permission-denied' && useAuthStore.getState().isAuthenticated) {
+          toast.warning('Tu cuenta fue desactivada o el estudio fue pausado. Serás desconectado.');
+          useAuthStore.getState().logout();
+        }
       }
     );
 
@@ -89,6 +93,10 @@ export const useAuthStore = create((set, get) => ({
       },
       (error) => {
         console.error('Error escuchando configuración del estudio:', error);
+        if (error?.code === 'permission-denied' && useAuthStore.getState().isAuthenticated) {
+          toast.warning('El estudio ha sido pausado temporalmente o tu cuenta fue desactivada. Serás desconectado.');
+          useAuthStore.getState().logout();
+        }
       }
     );
 
@@ -162,7 +170,11 @@ export const useAuthStore = create((set, get) => ({
         const perfil = await cargarPerfilEstudio(db, firebaseUser.uid, identidad.estudioId);
 
         if (!perfil.valid) {
-          if (perfil.reason === 'user-inactive' || perfil.reason === 'studio-inactive') {
+          if (
+            perfil.reason === 'user-inactive' ||
+            perfil.reason === 'studio-inactive' ||
+            perfil.reason === 'access-revoked'
+          ) {
             await logoutFirebase();
           }
           useAdminStore.getState().cleanup();
@@ -197,6 +209,13 @@ export const useAuthStore = create((set, get) => ({
         );
       } catch (error) {
         console.error('Error validando sesión multi-estudio en Firestore:', error);
+        if (error?.code === 'permission-denied') {
+          try {
+            await logoutFirebase();
+          } catch {
+            // Ignorar error secundario al cerrar sesión
+          }
+        }
         useAdminStore.getState().cleanup();
         set(INITIAL_UNAUTHENTICATED_STATE);
       }
@@ -271,13 +290,13 @@ export const useAuthStore = create((set, get) => ({
 
   logout: async () => {
     const { user, estudioId, role } = get();
+    get()._clearListeners();
+    useAdminStore.getState().cleanup();
+    set(INITIAL_UNAUTHENTICATED_STATE);
     if (role && role !== 'platform_owner' && estudioId && user?.uid) {
       await limpiarPushTokenUsuario(db, estudioId, user.uid);
     }
     await logoutFirebase();
-    useAdminStore.getState().cleanup();
-    get()._clearListeners();
-    set(INITIAL_UNAUTHENTICATED_STATE);
   },
 
   sendPasswordReset: async (email) => {

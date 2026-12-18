@@ -336,7 +336,17 @@ service cloud.firestore {
           ) &&
           (
             !request.resource.data.diff(resource.data).affectedKeys().hasAny(['clases_restantes']) ||
-            (request.resource.data.clases_restantes is number && request.resource.data.clases_restantes >= 0)
+            (
+              request.resource.data.clases_restantes is int &&
+              request.resource.data.clases_restantes >= 0 &&
+              (
+                request.resource.data.clases_restantes <= resource.data.get('clases_restantes', 0) ||
+                (
+                  request.resource.data.clases_restantes <= resource.data.get('clases_restantes', 0) + 1 &&
+                  request.resource.data.clases_restantes <= resource.data.get('plan', 12)
+                )
+              )
+            )
           )
         ) || (
           // Cualquier miembro activo actualizando únicamente su propio fcmToken
@@ -345,14 +355,13 @@ service cloud.firestore {
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fcmToken'])
         ) || (
           // Alumno activo marcando su propio presente o avisando inasistencia:
-          // NO puede tocar rol, estado, vencimiento_pago, plan, turnos_fijos, notas ni SUMAR clases_restantes
+          // NO puede tocar rol, estado, vencimiento_pago, plan, turnos_fijos, clases_canceladas, notas ni SUMAR clases_restantes
           isOwner(userId) &&
           isStudioAlumno(estudioId) &&
           resource.data.rol == 'alumno' &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'historial_asistencias',
             'clases_restantes',
-            'clases_canceladas',
             'fcmToken'
           ]) &&
           (
